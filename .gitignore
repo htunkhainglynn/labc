@@ -1,0 +1,23 @@
+# C build output
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+*.out
+mini-lsmt/main
+build/
+
+# Generated SSTable data
+mini-lsmt/data/
+
+# Local secrets
+.env
+.env.*
+*.pem
+*.key
+
+# macOS
+.DS_Store
