@@ -8,6 +8,7 @@
 *.exe
 *.out
 mini-lsmt/main
+mini-lsmt/memtable_test
 build/
 
 # Generated SSTable data
@@ -21,3 +22,6 @@ mini-lsmt/data/
 
 # macOS
 .DS_Store
+
+# Editor settings
+.vscode/
