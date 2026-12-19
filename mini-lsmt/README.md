@@ -1,4 +1,4 @@
-# labc
+# mini-lsmt
 
 A small C project for learning how an LSM-tree storage engine works.
 
@@ -16,6 +16,8 @@ The current implementation provides:
 
 ## Build and run
 
+From this directory:
+
 ```sh
 make
 make run
@@ -30,7 +32,7 @@ print
 exit
 ```
 
-Generated SSTable files are written to `mini-lsmt/data/` and are not committed to Git.
+Generated SSTable files are written to `data/` and are not committed to Git.
 
 ## Tests
 
