@@ -9,6 +9,19 @@ The current implementation provides:
 - automatic flushing to generated SSTable files
 - a simple `put`, `get`, `print`, and `exit` command-line interface
 
+## Project layout
+
+```text
+mini-lsmt/
+├── include/    Public header files
+├── src/        C implementation files
+├── tests/      Test programs
+├── data/       Generated SSTable data
+├── build/      Generated binaries
+├── Makefile
+└── README.md
+```
+
 ## Requirements
 
 - A C11-compatible compiler such as Clang or GCC
@@ -32,7 +45,7 @@ print
 exit
 ```
 
-Generated SSTable files are written to `data/` and are not committed to Git.
+Generated binaries and SSTable files are written to `build/` and `data/`. Neither directory is committed to Git.
 
 ## Tests
 

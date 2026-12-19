@@ -9,6 +9,7 @@
 *.out
 mini-lsmt/main
 mini-lsmt/memtable_test
+mini-lsmt/sstable_test
 build/
 
 # Generated SSTable data
