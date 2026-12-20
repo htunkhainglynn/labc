@@ -68,7 +68,8 @@ static bool find_in_file(const char *filename, const char *key, int *value) {
     * Returns 2 when both values are successfully assigned.
     */
     while (fscanf(file, "%31s %d", stored_key, &stored_value) == 2) { 
-        if (strcmp(key, stored_key) == 0) {
+        int cmp = strcmp(key, stored_key);
+        if (cmp == 0) {
             *value = stored_value;
             fclose(file);
             return true;

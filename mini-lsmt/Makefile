@@ -1,12 +1,10 @@
 CC ?= cc
 CPPFLAGS ?= -Iinclude
-CFLAGS ?= -std=c11 -Wall -Wextra -Wpedantic
+CFLAGS ?= -std=c11 -Wall -Wextra -Wpedantic -g
 
 BUILD_DIR := build
 
 APP := $(BUILD_DIR)/mini-lsmt
-MEMTABLE_TEST := $(BUILD_DIR)/memtable_test
-SSTABLE_TEST := $(BUILD_DIR)/sstable_test
 
 # Automatically discover source and header files
 SOURCES := $(wildcard src/*.c)
@@ -14,6 +12,9 @@ HEADERS := $(wildcard include/*.h)
 
 # Exclude main.c from test builds
 COMMON_SOURCES := $(filter-out src/main.c,$(SOURCES))
+
+TEST_SOURCES := $(wildcard tests/*_test.c)
+TEST_BINS := $(patsubst tests/%.c,$(BUILD_DIR)/%,$(TEST_SOURCES))
 
 .PHONY: all run test clean seed
 
@@ -25,20 +26,21 @@ $(BUILD_DIR):
 $(APP): $(SOURCES) $(HEADERS) | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SOURCES) -o $@
 
-$(MEMTABLE_TEST): tests/memtable_test.c $(COMMON_SOURCES) $(HEADERS) | $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) tests/memtable_test.c $(COMMON_SOURCES) -o $@
-
-$(SSTABLE_TEST): tests/sstable_test.c $(COMMON_SOURCES) $(HEADERS) | $(BUILD_DIR)
-	$(CC) $(CPPFLAGS) $(CFLAGS) tests/sstable_test.c $(COMMON_SOURCES) -o $@
+$(BUILD_DIR)/%_test: tests/%_test.c $(COMMON_SOURCES) $(HEADERS) | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $< $(COMMON_SOURCES) -o $@
 
 run: $(APP)
 	mkdir -p data
 	./$(APP)
 
-test: $(MEMTABLE_TEST) $(SSTABLE_TEST)
-	mkdir -p data
-	./$(MEMTABLE_TEST)
-	./$(SSTABLE_TEST)
+test: $(TEST_BINS)
+	@set -e; \
+	for test in $(TEST_BINS); do \
+		echo "Running $$test"; \
+		rm -rf $(BUILD_DIR)/test_workspace; \
+		mkdir -p $(BUILD_DIR)/test_workspace/data; \
+		(cd $(BUILD_DIR)/test_workspace && ../$$(basename "$$test")); \
+	done
 
 seed:
 	mkdir -p data
@@ -49,4 +51,3 @@ seed:
 
 clean:
 	$(RM) -r $(BUILD_DIR)
-	$(RM) main memtable_test sstable_test

@@ -49,8 +49,28 @@ Generated binaries and SSTable files are written to `build/` and `data/`. Neithe
 
 ## Tests
 
+The test suite uses the C standard library's `assert` macro and covers:
+
+- `memtable_test`: insert, lookup, update, ordering, missing keys, values, and key limits
+- `sstable_test`: disk writes, reads, newest-value priority, older-table lookup, and missing keys
+- `lsm_test`: memtable priority, SSTable fallback, missing keys, and automatic flushing
+
+Tests run in an isolated workspace under `build/`, so they do not overwrite the project's `data/` files.
+
 ```sh
+make clean
 make test
+```
+
+Expected output:
+
+```text
+Running build/lsm_test
+[PASS] All LSM integration tests
+Running build/memtable_test
+[PASS] All Memtable tests
+Running build/sstable_test
+[PASS] All SSTable tests
 ```
 
 ## Clean build output
