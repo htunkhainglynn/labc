@@ -16,7 +16,7 @@ bool lsm_get(struct memtable *table, const char *key, int *value) {
 }
 
 bool lsm_put(struct memtable *table, const char *key, int value) {
-    if (strlen(key) > MAX_KEY_SIZE) {
+    if (strlen(key) >= MAX_KEY_SIZE) {
         return false;
     }
 
