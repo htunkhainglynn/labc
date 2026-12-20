@@ -1,6 +1,7 @@
 #include "memtable.h"
 #include "sstable.h"
 #include "lsm.h"
+#include "wal.h"
 
 #include <stdio.h>
 #include <stdbool.h>
@@ -15,12 +16,10 @@ static int calcuate_index_to_sort(const struct memtable *table,
 static int memtable_insert_sorted(struct memtable *table, 
                           const struct entry *entry);
 
-static void flush_to_sstable(struct memtable *table);
-
-void memtable_put(struct memtable *table, const char *key, int value) {
+bool memtable_put(struct memtable *table, const char *key, int value) {
     /* check edge cases */
     if (strlen(key) >= MAX_KEY_SIZE) {
-        return;
+        return false;
     }
 
     /* check it is existing record 
@@ -30,11 +29,11 @@ void memtable_put(struct memtable *table, const char *key, int value) {
 
     if (index >= 0) {
         table->entries[index].value = value;
-        return;
+        return true;
     }
 
     if (table->count >= MAX_ENTRIES) {
-        flush_to_sstable(table);
+        return false;
     }
 
     struct entry entry;
@@ -45,12 +44,14 @@ void memtable_put(struct memtable *table, const char *key, int value) {
     int insert_sorted_index = memtable_insert_sorted(table, &entry);
 
     if (insert_sorted_index >= 0) {
-        return;
+        return true;
     }
     
     /* adding new entry */
     table->entries[table->count] = entry;
     table->count++;
+
+    return true;
 }
 
 bool memtable_get(struct memtable *table, const char *key, int *value) {
@@ -114,17 +115,4 @@ static int memtable_insert_sorted(struct memtable *table, const struct entry *en
     }
 
     return -1;
-}
-
-static void flush_to_sstable(struct memtable *table) {
-    static int sequence = 1;                          
-
-    char filename[64];
-
-    snprintf(filename, sizeof(filename), "data/sstable_%03d.dat", sequence);
-
-    sstable_write(table, filename);
-
-    table->count = 0;
-    sequence++;
 }

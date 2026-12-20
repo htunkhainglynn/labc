@@ -9,5 +9,7 @@ bool sstable_write(const struct memtable *table,
 
 bool sstable_get(const char *key, int *value);
 
+int sstable_next_sequence(void);
+
 #endif
 

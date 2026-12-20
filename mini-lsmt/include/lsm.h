@@ -7,4 +7,7 @@
 bool lsm_get(struct memtable *table,
              const char *key, int *value);
 
+bool lsm_put(struct memtable *table, 
+             const char *key, int value);
+
 #endif

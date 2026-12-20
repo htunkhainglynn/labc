@@ -28,7 +28,7 @@ int main(void) {
 
         if (strcmp(command, "put") == 0) {
             if (sscanf(input, "%*s %31s %d", key, &value) == 2) {
-                memtable_put(&memtable, key, value);
+                lsm_put(&memtable, key, value);
             } else {
                 puts("Usage: put <key> <value>");
             }

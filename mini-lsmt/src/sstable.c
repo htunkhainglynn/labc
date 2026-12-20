@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <stdbool.h>
 #include "memtable.h"
+#include "sstable.h"
 #include <string.h>
 #include <dirent.h>
 
@@ -21,10 +22,10 @@ bool sstable_write(const struct memtable *table, const char *filename) {
     for (int i = 0; i < table->count; i++) {
 
         /* fprintf return char count after every write. -1 if err.*/
-         if (fprintf(file, "%s %d\n", table->entries[i].key, table->entries[i].value) < 0) {
+        if (fprintf(file, "%s %d\n", table->entries[i].key, table->entries[i].value) < 0) {
             fclose(file);
             return false;
-         }
+        }
     }
 
     /* Flush buffered data and close the file.
@@ -53,6 +54,33 @@ bool sstable_get(const char *key, int *value) {
     }
 
     return false;
+}
+
+int sstable_next_sequence(void) {
+    DIR *dir = opendir("data");
+
+    if (dir == NULL) {
+        return -1;
+    }
+
+    int max_sequence = 0;
+    struct dirent *entry;
+
+    while ((entry = readdir(dir)) != NULL) {
+        int sequence;
+
+        if (sscanf(entry->d_name,
+                   "sstable_%d.dat", &sequence) == 1) {
+
+            if (sequence > max_sequence) {
+                max_sequence = sequence;
+            }
+        }
+    }
+
+    closedir(dir);
+
+    return max_sequence + 1;
 }
 
 static bool find_in_file(const char *filename, const char *key, int *value) {

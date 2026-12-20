@@ -53,7 +53,8 @@ The test suite uses the C standard library's `assert` macro and covers:
 
 - `memtable_test`: insert, lookup, update, ordering, missing keys, values, and key limits
 - `sstable_test`: disk writes, reads, newest-value priority, older-table lookup, and missing keys
-- `lsm_test`: memtable priority, SSTable fallback, missing keys, and automatic flushing
+- `lsm_test`: WAL-first writes, updates, flush ordering, failure atomicity, and sequence recovery
+- `wal_test`: file creation, ordered appends, duplicate keys, signed values, and clearing
 
 Tests run in an isolated workspace under `build/`, so they do not overwrite the project's `data/` files.
 
@@ -71,6 +72,8 @@ Running build/memtable_test
 [PASS] All Memtable tests
 Running build/sstable_test
 [PASS] All SSTable tests
+Running build/wal_test
+[PASS] All WAL tests
 ```
 
 ## Clean build output

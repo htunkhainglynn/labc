@@ -16,7 +16,7 @@ struct memtable {
     int count;
 };
 
-void memtable_put(struct memtable *table,
+bool memtable_put(struct memtable *table,
                   const char *key, int value);
 
 bool memtable_get(struct memtable *table,
