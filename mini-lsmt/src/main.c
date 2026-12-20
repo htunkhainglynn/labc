@@ -1,6 +1,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "memtable.h"
+#include "lsm.h"
 
 int main(void) {
     struct memtable memtable = {0};
@@ -38,7 +39,7 @@ int main(void) {
                 continue;
             }
 
-            if (memtable_get(&memtable, key, &value)) {
+            if (lsm_get(&memtable, key, &value)) {
                 printf("Value: %d\n", value);
             } else {
                 puts("Key not found!");

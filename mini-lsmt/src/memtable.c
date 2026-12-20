@@ -1,5 +1,7 @@
 #include "memtable.h"
 #include "sstable.h"
+#include "lsm.h"
+
 #include <stdio.h>
 #include <stdbool.h>
 #include <string.h>
@@ -57,9 +59,7 @@ bool memtable_get(struct memtable *table, const char *key, int *value) {
     if (index >= 0) {
         *value = table->entries[index].value;  /* dereferencing */
         return true;
-    } else {
-        sstable_get()
-    }
+    } 
 
     return false;
 }

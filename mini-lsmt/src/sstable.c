@@ -2,6 +2,14 @@
 #include <stdbool.h>
 #include "memtable.h"
 #include <string.h>
+#include <dirent.h>
+
+#define MAX_FILES 100
+#define FILE_NAME_LEN 64
+
+static int get_file_count(int *sequences);
+static bool find_in_file(const char *filename, const char *key, int *value);
+static void sort_sequences(int *sequences, const int count);
 
 bool sstable_write(const struct memtable *table, const char *filename) {
     FILE *file = fopen(filename, "w");
@@ -11,30 +19,116 @@ bool sstable_write(const struct memtable *table, const char *filename) {
     }
 
     for (int i = 0; i < table->count; i++) {
-        fprintf(file, "%s %d\n", table->entries[i].key, table->entries[i].value);
+
+        /* fprintf return char count after every write. -1 if err.*/
+         if (fprintf(file, "%s %d\n", table->entries[i].key, table->entries[i].value) < 0) {
+            fclose(file);
+            return false;
+         }
     }
 
-    fclose(file);
-
-    return true;
+    /* Flush buffered data and close the file.
+    * fclose() returns 0 on success, EOF on failure.
+    */
+    return fclose(file) == 0;
 }
 
-bool sstable_get(const char *filename, const char *key, int *value) {
+bool sstable_get(const char *key, int *value) {
+    int sequences[MAX_FILES];
+    char filename[FILE_NAME_LEN];
+
+    int count = get_file_count(sequences);
+
+    if (count < 0 || count > MAX_FILES) {
+        return false;
+    }
+
+    for (int i = 0; i < count; i++) {
+
+        /* destination address, buffer size, format string, format argument */
+        snprintf(filename, sizeof(filename), "data/sstable_%03d.dat", sequences[i]);
+        if (find_in_file(filename, key, value)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static bool find_in_file(const char *filename, const char *key, int *value) {
     char stored_key[MAX_KEY_SIZE];
     int stored_value;
-
     FILE *file = fopen(filename, "r");
 
-    while (fscanf(file, "%31s %d",
-                stored_key, &stored_value) == 2) {
+    if (file == NULL) {
+        return false;
+    }
+
+    /* File stream, format string, destination addresses.
+    * Returns 2 when both values are successfully assigned.
+    */
+    while (fscanf(file, "%31s %d", stored_key, &stored_value) == 2) { 
         if (strcmp(key, stored_key) == 0) {
-            *value = stored_value; /* directly reference the stored_value memory to value's value*/
+            *value = stored_value;
             fclose(file);
             return true;
+        }
+
+        if (cmp < 0) {
+            fclose(file);
+            break;
         }
     }
 
     fclose(file);
 
     return false;
+}
+
+static int get_file_count(int *sequences) {
+    DIR *dir = opendir("data");
+
+    if (dir == NULL) {
+        perror("Cannot open directory");
+        return -1;
+    }
+
+    int count = 0;
+    struct dirent *entry;
+
+    while ((entry = readdir(dir)) != NULL) {
+        char* name = entry->d_name;
+
+        if (name[0] != '.') {
+            int sequence;
+
+            if (sscanf(entry->d_name, "sstable_%d.dat", &sequence) == 1) {
+                if (count >= MAX_FILES) {
+                    break;
+                }
+
+                sequences[count] = sequence;
+                count++;
+            }
+        }
+    }
+
+    closedir(dir);
+
+    /* Sort sequences in descending order */
+    sort_sequences(sequences, count);
+
+    return count;
+}
+
+static void sort_sequences(int *sequences, const int count) {
+    for (int i = 0; i < count - 1; i++) {
+        for (int j = 0; j < count - i - 1; j++) {
+            if (sequences[j] < sequences[j + 1]) {
+                int temp = sequences[j];
+                sequences[j] = sequences[j + 1];
+                sequences[j + 1] = temp;
+            }
+        }
+    }
 }
