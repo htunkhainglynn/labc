@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "wal.h"
+#include "memtable.h"
 
 #define WAL_PATH "data/wal.log"
 
@@ -85,6 +86,114 @@ static void test_clear_empties_wal(void) {
     assert(read_wal(contents, sizeof(contents)) == 0);
 }
 
+static void prepare_wal(const char *content) {
+    FILE *file = fopen(WAL_PATH, "w");
+
+    assert(file != NULL);
+    assert(fputs(content, file) != EOF);
+    assert(fclose(file) == 0);
+}
+
+static void test_wal_replay_missing_file(void) {
+    remove(WAL_PATH);
+
+    struct memtable table = {0};
+
+    assert(wal_replay(&table));
+    assert(table.count == 0);
+}
+
+static void test_wal_replay_empty_file(void) {
+    prepare_wal("");
+
+    struct memtable table = {0};
+
+    assert(wal_replay(&table));
+    assert(table.count == 0);
+}
+
+static void test_wal_replay_normal(void) {
+    prepare_wal("apple 100\nbanana 200\n");
+
+    struct memtable table = {0};
+    int value;
+
+    assert(wal_replay(&table));
+    assert(table.count == 2);
+
+    assert(memtable_get(&table, "apple", &value));
+    assert(value == 100);
+
+    assert(memtable_get(&table, "banana", &value));
+    assert(value == 200);
+}
+
+static void test_wal_replay_duplicate_key(void) {
+    prepare_wal("apple 100\napple 500\n");
+
+    struct memtable table = {0};
+    int value;
+
+    assert(wal_replay(&table));
+    assert(table.count == 1);
+
+    assert(memtable_get(&table, "apple", &value));
+    assert(value == 500);
+}
+
+static void test_wal_replay_malformed_record(void) {
+    prepare_wal("apple 100\nbanana xyz\n");
+
+    struct memtable table = {0};
+
+    assert(!wal_replay(&table));
+}
+
+static void test_wal_replay_incomplete_record(void) {
+    prepare_wal("apple 100\nbanana");
+
+    struct memtable table = {0};
+
+    assert(!wal_replay(&table));
+}
+
+static void test_wal_replay_overflow(void) {
+    FILE *file = fopen(WAL_PATH, "w");
+
+    assert(file != NULL);
+
+    for (int i = 0; i <= MAX_ENTRIES; i++) {
+        assert(fprintf(file, "key%d %d\n", i, i) > 0);
+    }
+
+    assert(fclose(file) == 0);
+
+    struct memtable table = {0};
+
+    assert(!wal_replay(&table));
+    assert(table.count == MAX_ENTRIES);
+}
+
+static void test_wal_replay_repeated_startup(void) {
+    prepare_wal("apple 100\napple 500\nbanana 200\n");
+
+    struct memtable first = {0};
+    struct memtable second = {0};
+    int value;
+
+    assert(wal_replay(&first));
+    assert(wal_replay(&second));
+
+    assert(first.count == 2);
+    assert(second.count == 2);
+
+    assert(memtable_get(&second, "apple", &value));
+    assert(value == 500);
+
+    assert(memtable_get(&second, "banana", &value));
+    assert(value == 200);
+}
+
 int main(void) {
     test_append_creates_wal();
     test_multiple_records_preserve_order_and_duplicates();
@@ -92,6 +201,18 @@ int main(void) {
     test_clear_empties_wal();
     cleanup();
 
-    puts("[PASS] All WAL tests");
+    test_wal_replay_missing_file();
+    test_wal_replay_empty_file();
+    test_wal_replay_normal();
+    test_wal_replay_duplicate_key();
+    test_wal_replay_malformed_record();
+    test_wal_replay_incomplete_record();
+    test_wal_replay_overflow();
+    test_wal_replay_repeated_startup();
+
+    remove(WAL_PATH);
+
+    puts("[PASS] All WAL recovery tests");
+
     return 0;
 }

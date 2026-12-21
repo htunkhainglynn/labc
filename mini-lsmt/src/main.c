@@ -1,7 +1,9 @@
 #include <stdio.h>
 #include <string.h>
+#include <stdbool.h>
 #include "memtable.h"
 #include "lsm.h"
+#include "wal.h"
 
 int main(void) {
     struct memtable memtable = {0};
@@ -10,6 +12,12 @@ int main(void) {
     char command[16];
     char key[MAX_KEY_SIZE];
     int value;
+
+    bool replay = wal_replay(&memtable);
+
+    if (!replay) {
+        return -1;
+    }
 
     puts("LSM Tree Database");
     puts("Commands: put, get, print, exit");

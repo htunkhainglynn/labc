@@ -6,5 +6,6 @@
 
 bool wal_append(const char *key, int value);
 bool wal_clear(void);
+bool wal_replay(struct memtable *table);
 
 #endif
