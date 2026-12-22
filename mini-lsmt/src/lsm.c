@@ -46,15 +46,16 @@ static bool flush_to_sstable(struct memtable *table) {
     bool result;                       
 
     char filename[64];
+    char tmp_file[64];
 
-    snprintf(filename, sizeof(filename), "data/sstable_%03d.dat", sequence);
+    snprintf(filename, sizeof(filename), SSTABLE_PATH_FORMAT, sequence, "dat");
+    snprintf(tmp_file, sizeof(tmp_file), SSTABLE_PATH_FORMAT, sequence, "tmp");
 
-    result = sstable_write(table, filename);
+    result = sstable_write(table, filename, tmp_file);
 
-    if (result) {
+    if (result && wal_clear()) {
         table->count = 0;
         sequence++;
-        wal_clear();
     }
 
     return result;

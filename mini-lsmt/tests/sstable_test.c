@@ -16,7 +16,7 @@ static void test_write_and_read(void) {
     memtable_put(&table, "apple", 100);
     memtable_put(&table, "banana", 200);
 
-    assert(sstable_write(&table, "data/sstable_001.dat"));
+    assert(sstable_write(&table, "data/sstable_001.dat", "data/sstable_001.tmp"));
     assert(sstable_get("apple", &value));
     assert(value == 100);
     assert(sstable_get("banana", &value));
@@ -32,8 +32,8 @@ static void test_latest_sstable_wins(void) {
     memtable_put(&old_table, "apple", 100);
     memtable_put(&new_table, "apple", 999);
 
-    assert(sstable_write(&old_table, "data/sstable_001.dat"));
-    assert(sstable_write(&new_table, "data/sstable_002.dat"));
+    assert(sstable_write(&old_table, "data/sstable_001.dat", "data/sstable_001.tmp"));
+    assert(sstable_write(&new_table, "data/sstable_002.dat", "data/sstable_001.tmp"));
     assert(sstable_get("apple", &value));
     assert(value == 999);
 }
@@ -47,8 +47,8 @@ static void test_search_older_sstable(void) {
     memtable_put(&old_table, "cherry", 300);
     memtable_put(&new_table, "apple", 999);
 
-    assert(sstable_write(&old_table, "data/sstable_001.dat"));
-    assert(sstable_write(&new_table, "data/sstable_002.dat"));
+    assert(sstable_write(&old_table, "data/sstable_001.dat", "data/sstable_001.tmp"));
+    assert(sstable_write(&new_table, "data/sstable_002.dat", "data/sstable_001.tmp"));
     assert(sstable_get("cherry", &value));
     assert(value == 300);
 }

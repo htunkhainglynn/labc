@@ -2,6 +2,8 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <errno.h>
+#include <unistd.h>
 #include "wal.h"
 #include "memtable.h"
 
@@ -194,6 +196,98 @@ static void test_wal_replay_repeated_startup(void) {
     assert(value == 200);
 }
 
+static void test_wal_append_persistence(void) {
+    remove(WAL_PATH);
+
+    assert(wal_append("apple", 100));
+
+    FILE *file = fopen(WAL_PATH, "r");
+    assert(file != NULL);
+
+    char key[MAX_KEY_SIZE];
+    int value;
+
+    assert(fscanf(file, "%31s %d", key, &value) == 2);
+    assert(strcmp(key, "apple") == 0);
+    assert(value == 100);
+
+    assert(fclose(file) == 0);
+
+    puts("[PASS] WAL append persistence");
+}
+
+static void test_wal_multiple_durable_appends(void) {
+    remove(WAL_PATH);
+
+    assert(wal_append("apple", 100));
+    assert(wal_append("banana", 200));
+    assert(wal_append("apple", 500));
+
+    struct memtable table = {0};
+
+    assert(wal_replay(&table));
+    assert(table.count == 2);
+
+    int value;
+
+    assert(memtable_get(&table, "apple", &value));
+    assert(value == 500);
+
+    assert(memtable_get(&table, "banana", &value));
+    assert(value == 200);
+
+    puts("[PASS] WAL multiple durable appends");
+}
+
+static void test_wal_recovery_after_append(void) {
+    remove(WAL_PATH);
+
+    assert(wal_append("apple", 100));
+    assert(wal_append("banana", 200));
+
+    struct memtable first = {0};
+    struct memtable second = {0};
+
+    assert(wal_replay(&first));
+    assert(wal_replay(&second));
+
+    assert(first.count == 2);
+    assert(second.count == 2);
+
+    int value;
+
+    assert(memtable_get(&second, "apple", &value));
+    assert(value == 100);
+
+    assert(memtable_get(&second, "banana", &value));
+    assert(value == 200);
+
+    puts("[PASS] WAL recovery after append");
+}
+
+extern int (*sync_file)(int);
+
+static int fake_fsync(int fd) {
+    (void)fd;
+
+    errno = EIO;
+    return -1;
+}
+
+static void test_wal_fsync_failure(void) {
+    remove(WAL_PATH);
+
+    sync_file = fake_fsync;
+
+    bool result = wal_append("apple", 100);
+
+    sync_file = fsync;
+
+    assert(result == false);
+
+    puts("[PASS] WAL fsync failure");
+}
+
 int main(void) {
     test_append_creates_wal();
     test_multiple_records_preserve_order_and_duplicates();
@@ -209,6 +303,12 @@ int main(void) {
     test_wal_replay_incomplete_record();
     test_wal_replay_overflow();
     test_wal_replay_repeated_startup();
+
+    test_wal_append_persistence();
+    test_wal_multiple_durable_appends();
+    test_wal_recovery_after_append();
+
+    test_wal_fsync_failure();
 
     remove(WAL_PATH);
 

@@ -73,7 +73,7 @@ static void test_memtable_priority(void) {
 
     cleanup();
     assert(memtable_put(&disk_table, "apple", 100));
-    assert(sstable_write(&disk_table, "data/sstable_001.dat"));
+    assert(sstable_write(&disk_table, "data/sstable_001.dat", "data/sstable_001.tmp"));
     assert(memtable_put(&table, "apple", 999));
 
     assert(lsm_get(&table, "apple", &value));
@@ -87,7 +87,7 @@ static void test_disk_fallback(void) {
 
     cleanup();
     assert(memtable_put(&disk_table, "banana", 200));
-    assert(sstable_write(&disk_table, "data/sstable_001.dat"));
+    assert(sstable_write(&disk_table, "data/sstable_001.dat", "data/sstable_001.tmp"));
 
     assert(lsm_get(&table, "banana", &value));
     assert(value == 200);
@@ -202,8 +202,8 @@ static void test_sstable_sequence_continues_after_restart(void) {
 
     cleanup();
     assert(memtable_put(&previous, "old", 1));
-    assert(sstable_write(&previous, "data/sstable_001.dat"));
-    assert(sstable_write(&previous, "data/sstable_003.dat"));
+    assert(sstable_write(&previous, "data/sstable_001.dat", "data/sstable_001.tmp"));
+    assert(sstable_write(&previous, "data/sstable_003.dat", "data/sstable_003.tmp"));
     assert(sstable_next_sequence() == 4);
 
     seed_full_memtable_with_wal(&table);

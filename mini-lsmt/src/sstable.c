@@ -4,16 +4,20 @@
 #include "sstable.h"
 #include <string.h>
 #include <dirent.h>
+#include <unistd.h>
+#include <fcntl.h>
 
 #define MAX_FILES 100
 #define FILE_NAME_LEN 64
 
+
 static int get_file_count(int *sequences);
 static bool find_in_file(const char *filename, const char *key, int *value);
 static void sort_sequences(int *sequences, const int count);
+static bool sync_dir(char *path);
 
-bool sstable_write(const struct memtable *table, const char *filename) {
-    FILE *file = fopen(filename, "w");
+bool sstable_write(const struct memtable *table, const char *filename, const char *tmp_file) {
+    FILE *file = fopen(tmp_file, "w");
 
     if (file == NULL) {
         return false;
@@ -28,9 +32,21 @@ bool sstable_write(const struct memtable *table, const char *filename) {
         }
     }
 
-    /* Flush buffered data and close the file.
-    * fclose() returns 0 on success, EOF on failure.
-    */
+    if (fflush(file) != 0) {
+        fclose(file);
+        return false;
+    }
+
+    int fd = fileno(file);
+
+    if (fsync(fd) != 0) {
+        fclose(file);
+        return false;
+    } 
+
+    rename(tmp_file, filename);
+    sync_dir("data"); /* check description */
+
     return fclose(file) == 0;
 }
 
@@ -47,7 +63,7 @@ bool sstable_get(const char *key, int *value) {
     for (int i = 0; i < count; i++) {
 
         /* destination address, buffer size, format string, format argument */
-        snprintf(filename, sizeof(filename), "data/sstable_%03d.dat", sequences[i]);
+        snprintf(filename, sizeof(filename), SSTABLE_PATH_FORMAT, sequences[i], "dat");
         if (find_in_file(filename, key, value)) {
             return true;
         }
@@ -160,4 +176,33 @@ static void sort_sequences(int *sequences, const int count) {
             }
         }
     }
+}
+
+/*
+ * filename -> inode -> data blocks
+ *     ^          ^          ^
+ * Directory   Metadata   Content
+ *
+ * fsync(file_fd) : Persist the file.
+ * rename()       : Publish the name atomically.
+ * fsync(dir_fd)  : Persist the name.
+ * wal_clear()    : Discard the recovery log.
+ *
+ * Atomicity != Durability
+ *
+ * A durable file with a lost name is useless to our scanner.
+ *
+ * RULE: Persist DATA -> Publish NAME -> Persist NAME -> Clear WAL.
+ */
+static bool sync_dir(char *path) {
+    int fd = open(path, O_RDONLY | O_DIRECTORY);
+
+    if (fd < 0) {
+        false;
+    }
+
+    int sync = fsync(fd);
+    int fd_close = close(fd);
+
+    return sync == 0 && fd_close == 0;
 }
