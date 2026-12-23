@@ -1,0 +1,11 @@
+flowchart LR
+    subgraph USER[User space]
+        A["FILE * stream<br/>C buffer<br/>error and EOF flags<br/>fd = 3"]
+    end
+
+    subgraph KERNEL[Kernel space]
+        B["Per-process FD table<br/>entry 3"] --> C["Open file description<br/>current offset<br/>status flags"]
+        C --> D["File object reference"]
+    end
+
+    A --> B

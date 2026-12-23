@@ -1,0 +1,16 @@
+flowchart TD
+    subgraph BEFORE[Before unlink]
+        A["Directory name"] --> B["inode<br/>link count = 1"]
+        C["Open FD"] --> B
+    end
+
+    subgraph UNLINKED[After unlink]
+        D["Open FD"] --> E["inode<br/>link count = 0"]
+    end
+
+    subgraph CLOSED[After close]
+        F["No remaining references"] --> G["Storage can be reclaimed"]
+    end
+
+    B -->|unlink removes name| E
+    E -->|close releases final reference| F

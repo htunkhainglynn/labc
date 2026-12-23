@@ -1,0 +1,7 @@
+flowchart TD
+    A["C program"] --> B["C standard I/O buffer"]
+    B -->|write system call| C["File descriptor"]
+    C --> D["Open file description"]
+    D --> E["Filesystem page cache"]
+    E -->|writeback| F["Storage device"]
+    F --> G["Persistent storage"]

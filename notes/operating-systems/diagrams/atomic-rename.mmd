@@ -1,0 +1,12 @@
+flowchart LR
+    subgraph BEFORE[Before rename]
+        A["target"] --> B["Old inode"]
+        C["temp"] --> D["New inode"]
+    end
+
+    subgraph AFTER[After rename]
+        E["target"] --> F["New inode"]
+        G["Open FD, if any"] -.-> H["Old inode may remain alive"]
+    end
+
+    D -->|"rename publishes new inode"| F

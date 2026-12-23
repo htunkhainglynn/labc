@@ -1,0 +1,7 @@
+flowchart TD
+    A["1. Create target.tmp<br/>in the same directory"] --> B["2. Write complete new content"]
+    B --> C["3. fflush target.tmp"]
+    C --> D["4. fsync temporary file FD"]
+    D --> E["5. Close temporary file"]
+    E --> F["6. rename target.tmp → target"]
+    F --> G["7. fsync parent directory"]

@@ -8,15 +8,7 @@
 
 ## Big picture: byte တစ်ခုရဲ့ ခရီးစဉ်
 
-```mermaid
-flowchart TD
-    A["C program"] --> B["C standard I/O buffer"]
-    B -->|write system call| C["File descriptor"]
-    C --> D["Open file description"]
-    D --> E["Filesystem page cache"]
-    E -->|writeback| F["Storage device"]
-    F --> G["Persistent storage"]
-```
+![Data path from a C program through buffering and the kernel to persistent storage](diagrams/io-layers.svg)
 
 အရေးကြီးဆုံးအချက်က **function တစ်ခု success ပြန်တာနဲ့ data က persistent storage ပေါ်ရောက်ပြီးသားလို့ အမြဲမဆိုနိုင်ဘူး** ဆိုတာပဲ။ Layer တစ်ခုချင်းစီမှာ success ရဲ့အဓိပ္ပာယ် မတူနိုင်တယ်။
 
@@ -139,19 +131,7 @@ macOS မှာ `watch` မရှိရင် `while true; do ls -l buffered.txt
 
 ဒီသုံးခုဟာ layer မတူတဲ့ objects တွေဖြစ်တယ်။
 
-```mermaid
-flowchart LR
-    subgraph USER[User space]
-        A["FILE * stream<br/>C buffer<br/>error and EOF flags<br/>fd = 3"]
-    end
-
-    subgraph KERNEL[Kernel space]
-        B["Per-process FD table<br/>entry 3"] --> C["Open file description<br/>current offset<br/>status flags"]
-        C --> D["File object reference"]
-    end
-
-    A --> B
-```
+![Relationship between a FILE stream, file descriptor table, and open file description](diagrams/file-descriptor-layers.svg)
 
 - **`FILE *` / stream** — C library abstraction; buffering နဲ့ parsing state ပါတယ်။
 - **file descriptor (FD)** — process တစ်ခုရဲ့ descriptor table ထဲက small integer index ဖြစ်တယ်။
@@ -275,12 +255,7 @@ Filename က directory ထဲမှာရှိတယ်။ File identity နဲ
 
 Filesystem တစ်ခုအတွင်း inode number က file object ကိုညွှန်းတဲ့ identifier တစ်ခုဖြစ်တယ်။ Hard-link names နှစ်ခုက inode တစ်ခုတည်းကိုညွှန်းနိုင်တယ်။
 
-```mermaid
-flowchart LR
-    A["draft.txt"] --> C["inode 8124"]
-    B["final.txt"] --> C
-    C --> D["Data blocks"]
-```
+![Two hard-link names mapping to the same inode and data blocks](diagrams/hard-links.svg)
 
 Inode number တစ်ခုတည်းကို machine အားလုံးအတွက် global ID လို့မယူဆရဘူး။ Filesystem/device context နဲ့တွဲကြည့်ရတယ်။ File ဖျက်ပြီးနောက် inode number ကို နောက် file တစ်ခုအတွက် reuse လုပ်နိုင်တယ်။
 
@@ -301,11 +276,7 @@ Typical inode-like metadata မှာ—
 
 File content ကို storage blocks/extents တွေထဲသိမ်းတယ်။ File ကြီးတစ်ခုက blocks များစွာသုံးနိုင်ပြီး physical locations က ဆက်တိုက်ဖြစ်ချင်မှဖြစ်မယ်။ Filesystem က logical file offsets ကို storage locations နဲ့ map လုပ်ပေးတယ်။
 
-```mermaid
-flowchart LR
-    A["Name<br/>notes.txt"] --> B["Identity and metadata<br/>inode 8124<br/>size = 12 KiB<br/>mode = 0644<br/>links = 1"]
-    B --> C["Content<br/>blocks 40, 41, 90"]
-```
+![Separation of a filename, inode identity and metadata, and content blocks](diagrams/file-identity.svg)
 
 ### Naming, identity, content ကိုဘာကြောင့်ခွဲထားသလဲ
 
@@ -346,14 +317,7 @@ cp a.txt copy.txt
 ls -li a.txt hardlink.txt copy.txt
 ```
 
-```mermaid
-flowchart LR
-    A["a.txt"] --> C["Same inode"]
-    B["hardlink.txt"] --> C
-    C --> D["Shared content"]
-
-    E["copy.txt"] --> F["Different inode"] --> G["Independent content"]
-```
+![Hard links share an inode and content while a copy is independent](diagrams/link-vs-copy.svg)
 
 `a.txt` ကို in-place ပြင်ရင် `hardlink.txt` မှာပါမြင်ရတယ်။ `copy.txt` က independent file ဖြစ်လို့မပြောင်းဘူး။ Hard links က ပုံမှန်အားဖြင့် filesystem boundaries ကိုမကျော်နိုင်ဘူး။ Directory hard links ကိုလည်း cycle problems ကြောင့် ပုံမှန် user operations မှာကန့်သတ်ထားတယ်။
 
@@ -370,20 +334,7 @@ Text editor တချို့က original file ကို in-place မရေး�
 
 Filesystem တစ်ခုတည်းအတွင်း `rename("temp", "target")` က pathname change ကို atomic အဖြစ်ပေးတတ်တယ်။ Observer တစ်ယောက်က old target သို့မဟုတ် new target ကိုမြင်မယ်; half-renamed name ကိုမမြင်သင့်ဘူး။ Existing `target` ကို replace လုပ်နိုင်တဲ့ semantics က platform ပေါ်မူတည်ပြီး details ကွာနိုင်တယ်။
 
-```mermaid
-flowchart LR
-    subgraph BEFORE[Before rename]
-        A["target"] --> B["Old inode"]
-        C["temp"] --> D["New inode"]
-    end
-
-    subgraph AFTER[After rename]
-        E["target"] --> F["New inode"]
-        G["Open FD, if any"] -.-> H["Old inode may remain alive"]
-    end
-
-    D -->|"rename publishes new inode"| F
-```
+![Atomic rename replaces the target reference while an open descriptor may retain the old inode](diagrams/atomic-rename.svg)
 
 **Atomic** ဆိုတာ crash ပြီးနောက် durable ဖြစ်ပြီလို့ မဆိုလိုဘူး။ Live namespace observation နဲ့ persistence guarantee မတူဘူး။
 
@@ -397,24 +348,7 @@ Filesystem မတူတဲ့ mount points ကြား `rename()` က ပုံ
 
 `unlink("notes.txt")` က file bytes ကိုချက်ချင်းဖျက်တယ်လို့မယူဆသင့်ဘူး။ အဓိကက directory entry/name ကိုဖယ်တာဖြစ်တယ်။ Inode ကိုညွှန်းနေတဲ့ hard-link count နဲ့ open references မရှိတော့မှ storage ကိုပြန်လွှတ်နိုင်တယ်။
 
-```mermaid
-flowchart TD
-    subgraph BEFORE[Before unlink]
-        A["Directory name"] --> B["inode<br/>link count = 1"]
-        C["Open FD"] --> B
-    end
-
-    subgraph UNLINKED[After unlink]
-        D["Open FD"] --> E["inode<br/>link count = 0"]
-    end
-
-    subgraph CLOSED[After close]
-        F["No remaining references"] --> G["Storage can be reclaimed"]
-    end
-
-    B -->|unlink removes name| E
-    E -->|close releases final reference| F
-```
+![Unlink removes the name while an open descriptor keeps the inode alive until close](diagrams/unlink-lifetime.svg)
 
 ### Reading after rename or deletion
 
@@ -479,15 +413,7 @@ File ကို `fsync()` လုပ်တာက file content နဲ့ဆို�
 
 Same directory ထဲမှာ temporary file သုံးတဲ့ common pattern က—
 
-```mermaid
-flowchart TD
-    A["1. Create target.tmp<br/>in the same directory"] --> B["2. Write complete new content"]
-    B --> C["3. fflush target.tmp"]
-    C --> D["4. fsync temporary file FD"]
-    D --> E["5. Close temporary file"]
-    E --> F["6. rename target.tmp → target"]
-    F --> G["7. fsync parent directory"]
-```
+![Sequence for durable atomic file replacement](diagrams/durable-replacement.svg)
 
 Same directory ကိုသုံးတာက cross-filesystem failure ရှောင်ပြီး rename atomicity ရဖို့ဖြစ်တယ်။ Error တစ်ခုချင်းစီကို စစ်ရမယ်; “happy path” sequence တစ်ခုတည်းနဲ့ durability မပြီးဘူး။
 
@@ -566,13 +492,7 @@ File operation တစ်ခုကို debug သို့ design လုပ်�
 4. **လိုချင်တာ atomicity လား durability လား?** နှစ်ခုလုံးဆိုရင် ဘယ် ordering လိုသလဲ?
 5. **Crash ဖြစ်နိုင်တဲ့ boundary ဘယ်မှာလဲ?** Error တစ်ခုဖြစ်ရင် old state ကိုထိန်းထားနိုင်လား?
 
-```mermaid
-flowchart TD
-    A["API call"] -->|library boundary| B["User-space buffering"]
-    B -->|system-call boundary| C["Kernel object and page cache"]
-    C -->|filesystem boundary| D["Filesystem namespace,<br/>metadata, and content"]
-    D -->|device boundary| E["Storage durability"]
-```
+![Coherent mental model from API call to storage durability](diagrams/filesystem-mental-model.svg)
 
 ---
 
