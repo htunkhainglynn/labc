@@ -1,5 +1,4 @@
-flowchart TD
-    A["API call"] -->|library boundary| B["User-space buffering"]
-    B -->|system-call boundary| C["Kernel object and page cache"]
-    C -->|filesystem boundary| D["Filesystem namespace,<br/>metadata, and content"]
-    D -->|device boundary| E["Storage durability"]
+flowchart LR
+    A["API call<br/>user-space buffer"] --> B["Kernel object<br/>page cache"]
+    B --> C["Filesystem namespace<br/>metadata and content"]
+    C --> D["Storage<br/>durability"]
