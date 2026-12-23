@@ -6,9 +6,9 @@
 #define BLOCK_SIZE 64
 #define MAX_FILENAME 32
 #define MAX_OPEN_FILES 4
+
 #define T_DIR 1
 #define T_FILE 2
-#define O_RDONLY 0
 
 struct inode {
     int type;
@@ -17,8 +17,8 @@ struct inode {
 };
 
 struct directory_entry {
-    char filename[MAX_FILENAME];
     int inode_id;
+    char filename[MAX_FILENAME];
 };
 
 struct open_file {
@@ -36,8 +36,20 @@ struct filesystem {
 };
 
 void fs_init(struct filesystem *fs);
+
 int fs_open(struct filesystem *fs,
-            const char *filename,
-            int flags);
+            const char *filename, int flags);
+
+int fs_read(struct filesystem *fs,
+            int fd, char *buffer, int length);
+
+int fs_write(struct filesystem *fs,
+             int fd, const char *data, int length);
+
+int fs_fsync(struct filesystem *fs, int fd);
+
+int fs_close(struct filesystem *fs, int fd);
+
+void fs_crash(struct filesystem *fs);
 
 #endif

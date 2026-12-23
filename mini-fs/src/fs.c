@@ -30,6 +30,39 @@ int fs_open(struct filesystem *fs,
 
     // 1. Resolve filename to inode ID
     for (int i = 0; i < MAX_INODES; i++) {
+        if (fs->dir_entries[i].filename[0] != '\0' && 
+            strcmp(fs->dir_entries[i].filename, filename) == 0) {
+            inode_id = fs->dir_entries[i].inode_id;
+        }
+    }
+
+    // 2. Validate inode
+    if (inode_id < 0 || inode_id > MAX_INODES) {
+        return -1;
+    }
+
+    if (fs->inodes[inode_id].type != T_FILE) {
+        return -1;
+    }
+
+    // 3. Find an available file descriptor
+    for (int fd = 3; fd < MAX_OPEN_FILES; fd++) { // fd 0, 1 are os reserved for stdout and stderr
+        if (!fs->open_files[fd].used) {
+            fs->open_files[fd].inode_id = inode_id;
+            fs->open_files[fd].offset = 0;
+            fs->open_files[fd].flags = flags;
+            fs->open_files[fd].used = 1;
+            return fd;
+        }
+    }
+
+    return -1;
+}
+
+int inode_id = -1;
+
+    // 1. Resolve filename to inode ID
+    for (int i = 0; i < MAX_INODES; i++) {
         if (fs->dir_entries[i].filename[0] != '\0' &&
             strcmp(fs->dir_entries[i].filename, filename) == 0) {
             inode_id = fs->dir_entries[i].inode_id;
@@ -62,4 +95,3 @@ int fs_open(struct filesystem *fs,
 
     // No available file descriptor
     return -1;
-}
