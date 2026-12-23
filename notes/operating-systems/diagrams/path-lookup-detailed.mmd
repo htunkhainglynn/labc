@@ -1,7 +1,15 @@
+%%{init: {"themeVariables": {"fontSize": "22px"}}}%%
 flowchart LR
-    ROOT["1 · ROOT DIRECTORY /<br/><b>inode #2 · directory</b><br/>directory data lookup:<br/>data → inode #100"]
-    DATA["2 · DIRECTORY /data<br/><b>inode #100 · mode 0755</b><br/>block #500 mappings:<br/>. → 100 · .. → 2<br/>sstable_003.dat → 103"]
-    FILE["3 · REGULAR FILE<br/><b>inode #103 · mode 0644</b><br/>UID 501 · size 21 B · links 1<br/>block #501 bytes:<br/>apple 100 · banana 200"]
+    NAME["NAME<br/><b>/data/sstable_003.dat</b>"]
+    INODE[("IDENTITY + METADATA<br/><b>inode #103</b>")]
+    DATA[["CONTENT<br/><b>block #501</b>"]]
 
-    ROOT -->|lookup path segment data| DATA
-    DATA -->|lookup path segment sstable_003.dat| FILE
+    NAME -->|directory lookup| INODE
+    INODE -->|block mapping| DATA
+
+    classDef name fill:#dbeafe,stroke:#2563eb,stroke-width:3px,color:#111827
+    classDef identity fill:#fef3c7,stroke:#d97706,stroke-width:3px,color:#111827
+    classDef content fill:#dcfce7,stroke:#16a34a,stroke-width:3px,color:#111827
+    class NAME name
+    class INODE identity
+    class DATA content

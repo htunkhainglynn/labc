@@ -1,9 +1,13 @@
+%%{init: {"themeVariables": {"fontSize": "20px"}}}%%
 flowchart LR
-    A["USER SPACE<br/><b>FILE *a · Stream A</b><br/>own stdio buffer"] -->|fileno a| FD3["FD TABLE<br/><b>FD 3</b><br/>per-process index"]
-    B["USER SPACE<br/><b>FILE *b · Stream B</b><br/>own stdio buffer"] -->|fileno b| FD4["FD TABLE<br/><b>FD 4</b><br/>per-process index"]
-
-    FD3 --> OA["OPEN DESCRIPTION A<br/>offset 0 → 3 after read<br/>mode: read-only"]
-    FD4 --> OB["OPEN DESCRIPTION B<br/>independent offset 0<br/>mode: read-only"]
-
-    OA --> FILE[("FILESYSTEM OBJECT<br/><b>inode #103</b><br/>shared identity and cached data")]
+    A["FILE *a<br/><b>Stream A</b>"] --> OA["FD 3<br/><b>offset 3</b>"]
+    B["FILE *b<br/><b>Stream B</b>"] --> OB["FD 4<br/><b>offset 0</b>"]
+    OA --> FILE[("SAME FILE<br/><b>inode #103</b>")]
     OB --> FILE
+
+    classDef stream fill:#dbeafe,stroke:#2563eb,stroke-width:3px,color:#111827
+    classDef open fill:#fef3c7,stroke:#d97706,stroke-width:3px,color:#111827
+    classDef file fill:#dcfce7,stroke:#16a34a,stroke-width:3px,color:#111827
+    class A,B stream
+    class OA,OB open
+    class FILE file

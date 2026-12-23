@@ -1,7 +1,15 @@
+%%{init: {"themeVariables": {"fontSize": "20px"}}}%%
 flowchart LR
-    W["1 · PREPARE DURABLE DATA<br/><b>write temporary SSTable</b><br/>fprintf may buffer bytes<br/>fflush: C buffer → kernel<br/>fsync file: dirty pages → storage<br/>fclose: release stream and FD"]
-    R["2 · PUBLISH NAME<br/><b>rename temp → final</b><br/>atomic namespace switch<br/>same file inode, new mapping<br/>name is visible but may not be durable"]
-    C["3 · COMMIT RECOVERY STATE<br/><b>fsync parent directory</b><br/>persist final name → inode mapping<br/><b>then clear WAL</b><br/>earlier crash: replay remains possible"]
+    W["1 · WRITE TEMP<br/><b>fflush + fsync file</b>"]
+    R["2 · RENAME<br/><b>publish final name</b>"]
+    D["3 · FSYNC DIRECTORY<br/><b>make name durable</b>"]
+    C["4 · CLEAR WAL<br/><b>recovery log no longer needed</b>"]
 
-    W -->|file content durable| R
-    R -->|directory mapping dirty| C
+    W --> R --> D --> C
+
+    classDef data fill:#dbeafe,stroke:#2563eb,stroke-width:3px,color:#111827
+    classDef publish fill:#fef3c7,stroke:#d97706,stroke-width:3px,color:#111827
+    classDef durable fill:#dcfce7,stroke:#16a34a,stroke-width:3px,color:#111827
+    class W data
+    class R publish
+    class D,C durable

@@ -6,7 +6,7 @@
 
 File name ဆိုတာ file ရဲ့ identity မဟုတ်ဘူး။ Directory က name နဲ့ inode number ကို ချိတ်ထားပေးတာ။ Inode က metadata နဲ့ file content ရှိရာကို ညွှန်းပေးတယ်။
 
-![Path lookup resolves directory mappings to inode metadata and file data blocks](diagrams/path-lookup-detailed.svg)
+![Path lookup resolves directory mappings to inode metadata and file data blocks](diagrams/path-lookup-detailed-v2.svg)
 
 ### 1.1 Directory ကိုယ်တိုင်လည်း inode ရှိတယ်
 
@@ -102,7 +102,7 @@ Inode 103 ရဲ့ link count က 2 ကနေ 1 ဖြစ်သွားတယ�
 
 Java နဲ့တွေးရင် `b.value = 999` နဲ့ `b = new Box(999)` မတူသလိုပဲ။ ပထမတစ်ခုက object ကိုပြောင်းတာ၊ ဒုတိယတစ်ခုက reference ကိုပြောင်းတာ။
 
-![Hard-link identity, in-place modification, and atomic replacement compared](diagrams/identity-links-replacement.svg)
+![Hard-link identity, in-place modification, and atomic replacement compared](diagrams/identity-links-replacement-v2.svg)
 
 ## 4. FILE pointer, FD and open file description
 
@@ -111,7 +111,7 @@ FILE *a = fopen("apple.dat", "r");
 FILE *b = fopen("apple.dat", "r");
 ```
 
-![Two C streams use separate file descriptors and open descriptions while sharing one inode](diagrams/file-descriptor-stack.svg)
+![Two C streams use separate file descriptors and open descriptions while sharing one inode](diagrams/file-descriptor-stack-v2.svg)
 
 **Application / C library (user space)**
 
@@ -174,7 +174,7 @@ Process တစ်ခုက `app.log` ကို open ထားတယ်ဆို�
 | After unlink | none | 103 | 0 | 1 |
 | After last close | none | reclaimable | 0 | 0 |
 
-![Rename and unlink change names and link counts while an open file reference keeps data alive](diagrams/open-file-lifetime.svg)
+![Rename and unlink change names and link counts while an open file reference keeps data alive](diagrams/open-file-lifetime-v2.svg)
 
 Filename ဖျက်လိုက်တာနဲ့ content ချက်ချင်း မပျောက်ဘူး။ Open reference ရှိနေသေးရင် process က ဆက်ဖတ်နိုင်တယ်။ 10 GB log ကို `rm` လုပ်ပြီး disk space မလွတ်သေးတာလည်း ဒီသဘောပဲ။ Log rotation မှာ process က old inode ကို ဆက်ရေးနေနိုင်လို့ new log file ကို reopen လုပ်ဖို့ လိုနိုင်တယ်။
 
@@ -259,7 +259,7 @@ static bool sync_directory(const char *path) {
 | 4 | fsync parent directory | Final name ကို durable ဖြစ်စေဖို့ |
 | 5 | Clear WAL | Recovery log မလိုတော့မှ ရှင်းဖို့ |
 
-![Crash-safe SSTable publication orders file synchronization, rename, directory synchronization, and WAL clearing](diagrams/durable-flush-order.svg)
+![Crash-safe SSTable publication orders file synchronization, rename, directory synchronization, and WAL clearing](diagrams/durable-flush-order-v2.svg)
 
 Rename ပြီး WAL မရှင်းခင် crash ဖြစ်ရင် PUT records ကို replay လုပ်နိုင်တယ်။ ဒီ example က idempotent PUT, single writer နဲ့ correct recovery ordering ကို ယူဆထားတာ။ Production crash safety အပြည့်အစုံကို အာမမခံဘူး။
 

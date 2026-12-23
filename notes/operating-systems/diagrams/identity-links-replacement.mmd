@@ -1,19 +1,20 @@
-flowchart LR
-    subgraph BEFORE["BEFORE: two hard-link names"]
-        direction TB
-        A1["apple.dat<br/>directory entry"] --> I103[("inode #103<br/>link count = 2<br/>content: apple 100")]
-        C1["copy.dat<br/>directory entry"] --> I103
+%%{init: {"themeVariables": {"fontSize": "20px"}}}%%
+flowchart TB
+    subgraph SAME["MODIFY CONTENT · both names still share one file"]
+        direction LR
+        A1["apple.dat"] --> I103[("inode #103<br/><b>apple 999</b>")]
+        C1["copy.dat"] --> I103
     end
 
-    subgraph INPLACE["IN-PLACE WRITE through copy.dat"]
-        direction TB
-        W["write apple 999"] --> SAME[("inode #103 unchanged<br/>both names read apple 999")]
+    subgraph SPLIT["REPLACE REFERENCE · copy.dat now names a different file"]
+        direction LR
+        A2["apple.dat"] --> OLD[("inode #103<br/><b>apple 100</b>")]
+        C2["copy.dat"] --> NEW[("inode #104<br/><b>apple 999</b>")]
     end
 
-    subgraph REPLACE["ATOMIC REPLACEMENT with temp.dat"]
-        direction TB
-        T["temp.dat"] --> I104[("inode #104<br/>content: apple 999")]
-        R["rename temp.dat → copy.dat"] --> RESULT["copy.dat → inode #104<br/>apple.dat → inode #103<br/>old link count: 2 → 1"]
-    end
-
-    BEFORE --> INPLACE --> REPLACE
+    classDef name fill:#dbeafe,stroke:#2563eb,stroke-width:3px,color:#111827
+    classDef old fill:#fef3c7,stroke:#d97706,stroke-width:3px,color:#111827
+    classDef new fill:#dcfce7,stroke:#16a34a,stroke-width:3px,color:#111827
+    class A1,C1,A2,C2 name
+    class I103,OLD old
+    class NEW new

@@ -1,9 +1,15 @@
+%%{init: {"themeVariables": {"fontSize": "20px"}}}%%
 flowchart LR
-    S1["1 · OPEN<br/><b>name:</b> app.log<br/><b>inode:</b> 103<br/><b>links:</b> 1 · <b>open refs:</b> 1<br/>process can read/write"]
-    S2["2 · AFTER RENAME<br/><b>name:</b> app.log.old<br/><b>inode:</b> 103 unchanged<br/><b>links:</b> 1 · <b>open refs:</b> 1<br/>existing FD still works"]
-    S3["3 · AFTER UNLINK<br/><b>name:</b> none<br/><b>inode:</b> 103 retained<br/><b>links:</b> 0 · <b>open refs:</b> 1<br/>bytes still occupy storage"]
-    S4["4 · AFTER LAST CLOSE<br/><b>name:</b> none<br/><b>links:</b> 0 · <b>open refs:</b> 0<br/>inode and blocks reclaimable"]
+    S1["NAMED + OPEN<br/><b>links 1 · refs 1</b>"]
+    S2["RENAMED<br/><b>same inode #103</b>"]
+    S3["UNLINKED, STILL OPEN<br/><b>links 0 · refs 1</b><br/>still readable"]
+    S4["LAST CLOSE<br/><b>refs 0</b><br/>storage reclaimed"]
 
-    S1 -->|rename changes namespace| S2
-    S2 -->|unlink removes final name| S3
-    S3 -->|close releases final reference| S4
+    S1 -->|rename| S2 -->|unlink| S3 -->|close| S4
+
+    classDef live fill:#dbeafe,stroke:#2563eb,stroke-width:3px,color:#111827
+    classDef warning fill:#fef3c7,stroke:#d97706,stroke-width:3px,color:#111827
+    classDef done fill:#dcfce7,stroke:#16a34a,stroke-width:3px,color:#111827
+    class S1,S2 live
+    class S3 warning
+    class S4 done
