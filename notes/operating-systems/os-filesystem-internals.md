@@ -8,30 +8,21 @@
 
 ## Big picture: byte တစ်ခုရဲ့ ခရီးစဉ်
 
-```text
-User space
-┌────────────────────────────────────────────┐
-│ C program                                  │
-│   fprintf(file, "apple 100\n")            │
-│              │                             │
-│              ▼                             │
-│   C standard I/O buffer inside FILE        │
-└──────────────┬─────────────────────────────┘
-               │ write() system call
-───────────────┼──────── user/kernel boundary ───────────────
-               ▼
-Kernel space
-┌────────────────────────────────────────────┐
-│ File descriptor → open file description    │
-│                         │                  │
-│                         ▼                  │
-│ Filesystem → page cache (dirty pages)      │
-│                         │                  │
-│                         ▼ writeback        │
-│ Block I/O layer → storage device           │
-└─────────────────────────┬──────────────────┘
-                          ▼
-                 Persistent storage
+```mermaid
+flowchart TD
+    subgraph USER[User space]
+        A["C program<br/>fprintf(file, apple 100)"] --> B["C standard I/O buffer<br/>inside FILE"]
+    end
+
+    subgraph KERNEL[Kernel space]
+        C["File descriptor"] --> D["Open file description"]
+        D --> E["Filesystem and page cache<br/>dirty pages"]
+        E -->|writeback| F["Block I/O layer"]
+    end
+
+    B -->|"write() system call<br/>user/kernel boundary"| C
+    F --> G["Storage device"]
+    G --> H[(Persistent storage)]
 ```
 
 အရေးကြီးဆုံးအချက်က **function တစ်ခု success ပြန်တာနဲ့ data က persistent storage ပေါ်ရောက်ပြီးသားလို့ အမြဲမဆိုနိုင်ဘူး** ဆိုတာပဲ။ Layer တစ်ခုချင်းစီမှာ success ရဲ့အဓိပ္ပာယ် မတူနိုင်တယ်။
@@ -57,10 +48,12 @@ Kernel space က—
 
 `FILE *` နဲ့သုံးတဲ့ `fprintf()`, `fwrite()`, `fscanf()` တွေက C standard I/O functions ဖြစ်တယ်။ `fprintf()` ခေါ်တိုင်း system call တစ်ခါလုပ်ရင် user/kernel transition cost များမယ်။ ဒါကြောင့် C library က bytes အသေးလေးတွေကို user-space buffer ထဲစုထားပြီး အစုလိုက်ရေးတယ်။
 
-```text
-fprintf("a") ─┐
-fprintf("b") ─┼──► [ user-space buffer: "abc..." ] ─► write()
-fprintf("c") ─┘
+```mermaid
+flowchart LR
+    A["fprintf(a)"] --> D["User-space buffer<br/>abc..."]
+    B["fprintf(b)"] --> D
+    C["fprintf(c)"] --> D
+    D --> E["write() system call"]
 ```
 
 Buffering ရဲ့အကျိုးကျေးဇူးတွေက—
@@ -86,11 +79,10 @@ Page cache ရှိရတဲ့အကြောင်းရင်းတွေက
 
 Page cache ထဲက memory page တစ်ခုက storage ပေါ်က version နဲ့မတူတော့ရင် **dirty page** လို့ခေါ်တယ်။ Kernel က background writeback နဲ့ dirty pages တွေကို နောက်မှ storage ပေါ်ရေးတယ်။
 
-```text
-Clean page                 Dirty page
-RAM == disk                RAM != disk
-
-[apple 100]                [apple 999]  ──writeback──► storage
+```mermaid
+flowchart LR
+    A["Clean page<br/>RAM = storage<br/>apple 100"]
+    B["Dirty page<br/>RAM ≠ storage<br/>apple 999"] -->|background writeback| C[(Persistent storage)]
 ```
 
 Writeback timing က OS policy, memory pressure, filesystem, mount options နဲ့ explicit synchronization calls တွေပေါ် မူတည်တယ်။
@@ -126,14 +118,13 @@ fclose(file);
 
 ### Power failure မှာ ဘာဖြစ်နိုင်သလဲ
 
-```text
-Location at failure time                  Likely result
-────────────────────────────────────────────────────────────
-C stdio buffer only                       data lost
-Kernel dirty page only                    data may be lost
-Device volatile cache only                device-dependent
-Persistent media, metadata incomplete     content may exist but name may not
-File + required directory metadata synced expected durable state
+```mermaid
+flowchart LR
+    A["C stdio buffer only"] --> A1["Data lost"]
+    B["Kernel dirty page only"] --> B1["Data may be lost"]
+    C["Device volatile cache only"] --> C1["Device-dependent"]
+    D["Persistent media<br/>metadata incomplete"] --> D1["Content may exist<br/>but name may not"]
+    E["File and required directory<br/>metadata synchronized"] --> E1["Expected durable state"]
 ```
 
 Process crash တစ်ခုတည်းဖြစ်ရင် kernel နဲ့ page cache အသက်ရှင်နေသေးလို့ dirty data ကိုနောက်မှရေးနိုင်တယ်။ Power failure သို့မဟုတ် kernel crash ဖြစ်ရင် volatile RAM ထဲက data ပျောက်နိုင်တယ်။ ဒီနှစ်မျိုးကို မရောရဘူး။
@@ -178,18 +169,18 @@ macOS မှာ `watch` မရှိရင် `while true; do ls -l buffered.txt
 
 ဒီသုံးခုဟာ layer မတူတဲ့ objects တွေဖြစ်တယ်။
 
-```text
-User space                           Kernel space
+```mermaid
+flowchart LR
+    subgraph USER[User space]
+        A["FILE * stream<br/>C buffer<br/>error and EOF flags<br/>fd = 3"]
+    end
 
-FILE *stream
-┌──────────────────┐
-│ C buffer         │
-│ error/EOF flags  │
-│ fd = 3           │────► Process FD table ────► Open file description
-└──────────────────┘              [3]                     │
-                                                          ├─ current offset
-                                                          ├─ status flags
-                                                          └─ reference to file
+    subgraph KERNEL[Kernel space]
+        B["Per-process FD table<br/>entry 3"] --> C["Open file description<br/>current offset<br/>status flags"]
+        C --> D["File object reference"]
+    end
+
+    A --> B
 ```
 
 - **`FILE *` / stream** — C library abstraction; buffering နဲ့ parsing state ပါတယ်။
@@ -211,10 +202,12 @@ FILE *b = fopen("records.txt", "r");
 
 `a` နဲ့ `b` က independent streams ဖြစ်ပြီး ပုံမှန်အားဖြင့် independent open file descriptions နဲ့ offsets ရှိတယ်။ `a` ကဖတ်တာကြောင့် `b` ရဲ့ position မရွေ့ဘူး။
 
-```text
-a ─► FD 3 ─► open description A (offset 20) ─┐
-                                             ├─► same file
-b ─► FD 4 ─► open description B (offset 0) ──┘
+```mermaid
+flowchart LR
+    A["FILE *a"] --> B["FD 3"] --> C["Open description A<br/>offset 20"]
+    D["FILE *b"] --> E["FD 4"] --> F["Open description B<br/>offset 0"]
+    C --> G[(Same file)]
+    F --> G
 ```
 
 ဒါပေမဲ့—
@@ -314,11 +307,15 @@ Expected result က `a: apple`, `a: banana`, `b: apple` ဖြစ်တယ်။
 
 Unix-like conceptual model မှာ directory က **filename → inode number** mapping တွေသိမ်းထားတဲ့ special file တစ်ခုလို စဉ်းစားနိုင်တယ်။
 
-```text
-Directory: /home/me/
+```mermaid
+flowchart LR
+    subgraph DIR["Directory: /home/me/"]
+        A["notes.txt"]
+        B["report.txt"]
+    end
 
-"notes.txt" ─────► inode 8124
-"report.txt" ────► inode 9001
+    A --> C["inode 8124"]
+    B --> D["inode 9001"]
 ```
 
 Filename က directory ထဲမှာရှိတယ်။ File identity နဲ့ metadata က inode မှာရှိတယ်။ Content က data blocks/extents တွေမှာရှိတယ်။
@@ -327,10 +324,11 @@ Filename က directory ထဲမှာရှိတယ်။ File identity နဲ
 
 Filesystem တစ်ခုအတွင်း inode number က file object ကိုညွှန်းတဲ့ identifier တစ်ခုဖြစ်တယ်။ Hard-link names နှစ်ခုက inode တစ်ခုတည်းကိုညွှန်းနိုင်တယ်။
 
-```text
-"draft.txt" ──┐
-               ├──► inode 8124 ──► data blocks
-"final.txt" ──┘
+```mermaid
+flowchart LR
+    A["draft.txt"] --> C["inode 8124"]
+    B["final.txt"] --> C
+    C --> D["Data blocks"]
 ```
 
 Inode number တစ်ခုတည်းကို machine အားလုံးအတွက် global ID လို့မယူဆရဘူး။ Filesystem/device context နဲ့တွဲကြည့်ရတယ်။ File ဖျက်ပြီးနောက် inode number ကို နောက် file တစ်ခုအတွက် reuse လုပ်နိုင်တယ်။
@@ -352,13 +350,10 @@ Typical inode-like metadata မှာ—
 
 File content ကို storage blocks/extents တွေထဲသိမ်းတယ်။ File ကြီးတစ်ခုက blocks များစွာသုံးနိုင်ပြီး physical locations က ဆက်တိုက်ဖြစ်ချင်မှဖြစ်မယ်။ Filesystem က logical file offsets ကို storage locations နဲ့ map လုပ်ပေးတယ်။
 
-```text
-name              identity + metadata            content
-──────────        ────────────────────            ─────────────
-notes.txt ──────► inode 8124 ───────────────────► blocks 40,41,90
-                  size=12 KiB
-                  mode=0644
-                  links=1
+```mermaid
+flowchart LR
+    A["Name<br/>notes.txt"] --> B["Identity and metadata<br/>inode 8124<br/>size = 12 KiB<br/>mode = 0644<br/>links = 1"]
+    B --> C["Content<br/>blocks 40, 41, 90"]
 ```
 
 ### Naming, identity, content ကိုဘာကြောင့်ခွဲထားသလဲ
@@ -400,12 +395,13 @@ cp a.txt copy.txt
 ls -li a.txt hardlink.txt copy.txt
 ```
 
-```text
-a.txt ─────────┐
-               ├──► same inode ─► same content
-hardlink.txt ──┘
+```mermaid
+flowchart LR
+    A["a.txt"] --> C["Same inode"]
+    B["hardlink.txt"] --> C
+    C --> D["Shared content"]
 
-copy.txt ─────────► different inode ─► independent content
+    E["copy.txt"] --> F["Different inode"] --> G["Independent content"]
 ```
 
 `a.txt` ကို in-place ပြင်ရင် `hardlink.txt` မှာပါမြင်ရတယ်။ `copy.txt` က independent file ဖြစ်လို့မပြောင်းဘူး။ Hard links က ပုံမှန်အားဖြင့် filesystem boundaries ကိုမကျော်နိုင်ဘူး။ Directory hard links ကိုလည်း cycle problems ကြောင့် ပုံမှန် user operations မှာကန့်သတ်ထားတယ်။
@@ -423,11 +419,19 @@ Text editor တချို့က original file ကို in-place မရေး�
 
 Filesystem တစ်ခုတည်းအတွင်း `rename("temp", "target")` က pathname change ကို atomic အဖြစ်ပေးတတ်တယ်။ Observer တစ်ယောက်က old target သို့မဟုတ် new target ကိုမြင်မယ်; half-renamed name ကိုမမြင်သင့်ဘူး။ Existing `target` ကို replace လုပ်နိုင်တဲ့ semantics က platform ပေါ်မူတည်ပြီး details ကွာနိုင်တယ်။
 
-```text
-Before rename                     After rename
+```mermaid
+flowchart LR
+    subgraph BEFORE[Before rename]
+        A["target"] --> B["Old inode"]
+        C["temp"] --> D["New inode"]
+    end
 
-target ─► old inode               target ─► new inode
-temp   ─► new inode               old inode may remain open
+    subgraph AFTER[After rename]
+        E["target"] --> F["New inode"]
+        G["Open FD, if any"] -.-> H["Old inode may remain alive"]
+    end
+
+    D -->|"rename publishes new inode"| F
 ```
 
 **Atomic** ဆိုတာ crash ပြီးနောက် durable ဖြစ်ပြီလို့ မဆိုလိုဘူး။ Live namespace observation နဲ့ persistence guarantee မတူဘူး။
@@ -442,20 +446,23 @@ Filesystem မတူတဲ့ mount points ကြား `rename()` က ပုံ
 
 `unlink("notes.txt")` က file bytes ကိုချက်ချင်းဖျက်တယ်လို့မယူဆသင့်ဘူး။ အဓိကက directory entry/name ကိုဖယ်တာဖြစ်တယ်။ Inode ကိုညွှန်းနေတဲ့ hard-link count နဲ့ open references မရှိတော့မှ storage ကိုပြန်လွှတ်နိုင်တယ်။
 
-```text
-Before unlink
+```mermaid
+flowchart TD
+    subgraph BEFORE[Before unlink]
+        A["Directory name"] --> B["inode<br/>link count = 1"]
+        C["Open FD"] --> B
+    end
 
-directory name ──► inode ◄── open FD
-                    links=1
+    subgraph UNLINKED[After unlink]
+        D["Open FD"] --> E["inode<br/>link count = 0"]
+    end
 
-After unlink
+    subgraph CLOSED[After close]
+        F["No remaining references"] --> G["Storage can be reclaimed"]
+    end
 
-                    inode ◄── open FD
-                    links=0
-
-After close
-
-                    no references → storage can be reclaimed
+    B -->|unlink removes name| E
+    E -->|close releases final reference| F
 ```
 
 ### Reading after rename or deletion
@@ -517,23 +524,24 @@ Operation တစ်ခု atomic ဖြစ်ပေမဲ့ durable မဖြ�
 
 File ကို `fsync()` လုပ်တာက file content နဲ့ဆိုင်တဲ့ metadata ကို sync လုပ်ဖို့တောင်းတယ်။ ဒါပေမဲ့ filename တစ်ခုအသစ်ပေါ်လာတာ၊ ဖျက်တာ၊ rename လုပ်တာတွေက **directory metadata** changes ဖြစ်တယ်။ ဒီ namespace change ကို durable ဖြစ်စေဖို့ parent directory FD ကိုဖွင့်ပြီး `fsync()` လုပ်ဖို့လိုနိုင်တယ်။
 
-```text
-fsync(file)       → bytes/content durability
-fsync(parent dir) → name → file mapping durability
+```mermaid
+flowchart LR
+    A["fsync(file)"] --> B["Bytes and content durability request"]
+    C["fsync(parent directory)"] --> D["Name → file mapping durability request"]
 ```
 
 ### Durable atomic replacement pattern
 
 Same directory ထဲမှာ temporary file သုံးတဲ့ common pattern က—
 
-```text
-1. create target.tmp in the same directory
-2. write complete new content
-3. fflush(target.tmp)
-4. fsync(target.tmp fd)
-5. close target.tmp
-6. rename(target.tmp, target)
-7. fsync(parent directory)
+```mermaid
+flowchart TD
+    A["1. Create target.tmp<br/>in the same directory"] --> B["2. Write complete new content"]
+    B --> C["3. fflush target.tmp"]
+    C --> D["4. fsync temporary file FD"]
+    D --> E["5. Close temporary file"]
+    E --> F["6. rename target.tmp → target"]
+    F --> G["7. fsync parent directory"]
 ```
 
 Same directory ကိုသုံးတာက cross-filesystem failure ရှောင်ပြီး rename atomicity ရဖို့ဖြစ်တယ်။ Error တစ်ခုချင်းစီကို စစ်ရမယ်; “happy path” sequence တစ်ခုတည်းနဲ့ durability မပြီးဘူး။
@@ -567,14 +575,11 @@ Source နဲ့ destination directories မတူရင် directory နှစ�
 
 ### Crash timeline
 
-```text
-Time ─────────────────────────────────────────────────────────►
-
-write temp    fsync temp       rename       fsync directory
-    │              │              │                │
-    ▼              ▼              ▼                ▼
- temp may       temp content   live namespace   replacement
- be partial     is durable     switches atomically is durable
+```mermaid
+flowchart LR
+    A["Write temporary file<br/>may still be partial"] --> B["fsync temporary file<br/>content becomes durable"]
+    B --> C["rename<br/>live namespace switches atomically"]
+    C --> D["fsync directory<br/>replacement becomes durable"]
 ```
 
 | Crash point | Possible observation after restart |
@@ -623,22 +628,12 @@ File operation တစ်ခုကို debug သို့ design လုပ်�
 4. **လိုချင်တာ atomicity လား durability လား?** နှစ်ခုလုံးဆိုရင် ဘယ် ordering လိုသလဲ?
 5. **Crash ဖြစ်နိုင်တဲ့ boundary ဘယ်မှာလဲ?** Error တစ်ခုဖြစ်ရင် old state ကိုထိန်းထားနိုင်လား?
 
-```text
-API call
-   │
-   ▼
-User-space buffering
-   │
-   ▼
-Kernel object + page cache
-   │
-   ▼
-Filesystem namespace / metadata / content
-   │
-   ▼
-Storage durability
-
-Each arrow is a boundary. Each boundary needs its own guarantee.
+```mermaid
+flowchart TD
+    A["API call"] -->|library boundary| B["User-space buffering"]
+    B -->|system-call boundary| C["Kernel object and page cache"]
+    C -->|filesystem boundary| D["Filesystem namespace,<br/>metadata, and content"]
+    D -->|device boundary| E["Storage durability"]
 ```
 
 ---
