@@ -120,7 +120,6 @@ static bool find_in_file(const char *filename, const char *key, int *value) {
         }
 
         if (cmp < 0) {
-            fclose(file);
             break;
         }
     }
