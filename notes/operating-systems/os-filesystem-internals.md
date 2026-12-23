@@ -10,19 +10,12 @@
 
 ```mermaid
 flowchart TD
-    subgraph USER[User space]
-        A["C program<br/>fprintf(file, apple 100)"] --> B["C standard I/O buffer<br/>inside FILE"]
-    end
-
-    subgraph KERNEL[Kernel space]
-        C["File descriptor"] --> D["Open file description"]
-        D --> E["Filesystem and page cache<br/>dirty pages"]
-        E -->|writeback| F["Block I/O layer"]
-    end
-
-    B -->|"write() system call<br/>user/kernel boundary"| C
-    F --> G["Storage device"]
-    G --> H[(Persistent storage)]
+    A["C program"] --> B["C standard I/O buffer"]
+    B -->|write system call| C["File descriptor"]
+    C --> D["Open file description"]
+    D --> E["Filesystem page cache"]
+    E -->|writeback| F["Storage device"]
+    F --> G["Persistent storage"]
 ```
 
 အရေးကြီးဆုံးအချက်က **function တစ်ခု success ပြန်တာနဲ့ data က persistent storage ပေါ်ရောက်ပြီးသားလို့ အမြဲမဆိုနိုင်ဘူး** ဆိုတာပဲ။ Layer တစ်ခုချင်းစီမှာ success ရဲ့အဓိပ္ပာယ် မတူနိုင်တယ်။
@@ -48,14 +41,6 @@ Kernel space က—
 
 `FILE *` နဲ့သုံးတဲ့ `fprintf()`, `fwrite()`, `fscanf()` တွေက C standard I/O functions ဖြစ်တယ်။ `fprintf()` ခေါ်တိုင်း system call တစ်ခါလုပ်ရင် user/kernel transition cost များမယ်။ ဒါကြောင့် C library က bytes အသေးလေးတွေကို user-space buffer ထဲစုထားပြီး အစုလိုက်ရေးတယ်။
 
-```mermaid
-flowchart LR
-    A["fprintf(a)"] --> D["User-space buffer<br/>abc..."]
-    B["fprintf(b)"] --> D
-    C["fprintf(c)"] --> D
-    D --> E["write() system call"]
-```
-
 Buffering ရဲ့အကျိုးကျေးဇူးတွေက—
 
 - system call အရေအတွက်လျော့တယ်
@@ -78,12 +63,6 @@ Page cache ရှိရတဲ့အကြောင်းရင်းတွေက
 ### Dirty pages and writeback
 
 Page cache ထဲက memory page တစ်ခုက storage ပေါ်က version နဲ့မတူတော့ရင် **dirty page** လို့ခေါ်တယ်။ Kernel က background writeback နဲ့ dirty pages တွေကို နောက်မှ storage ပေါ်ရေးတယ်။
-
-```mermaid
-flowchart LR
-    A["Clean page<br/>RAM = storage<br/>apple 100"]
-    B["Dirty page<br/>RAM ≠ storage<br/>apple 999"] -->|background writeback| C[(Persistent storage)]
-```
 
 Writeback timing က OS policy, memory pressure, filesystem, mount options နဲ့ explicit synchronization calls တွေပေါ် မူတည်တယ်။
 
@@ -117,15 +96,6 @@ fclose(file);
 `fflush()` က C library boundary ကိုကျော်စေတယ်။ `fsync()` က kernel/storage boundary ကို durability အတွက်ကျော်စေဖို့ တောင်းတယ်။ Boundary နှစ်ခုမတူဘူး။
 
 ### Power failure မှာ ဘာဖြစ်နိုင်သလဲ
-
-```mermaid
-flowchart LR
-    A["C stdio buffer only"] --> A1["Data lost"]
-    B["Kernel dirty page only"] --> B1["Data may be lost"]
-    C["Device volatile cache only"] --> C1["Device-dependent"]
-    D["Persistent media<br/>metadata incomplete"] --> D1["Content may exist<br/>but name may not"]
-    E["File and required directory<br/>metadata synchronized"] --> E1["Expected durable state"]
-```
 
 Process crash တစ်ခုတည်းဖြစ်ရင် kernel နဲ့ page cache အသက်ရှင်နေသေးလို့ dirty data ကိုနောက်မှရေးနိုင်တယ်။ Power failure သို့မဟုတ် kernel crash ဖြစ်ရင် volatile RAM ထဲက data ပျောက်နိုင်တယ်။ ဒီနှစ်မျိုးကို မရောရဘူး။
 
@@ -201,14 +171,6 @@ FILE *b = fopen("records.txt", "r");
 ```
 
 `a` နဲ့ `b` က independent streams ဖြစ်ပြီး ပုံမှန်အားဖြင့် independent open file descriptions နဲ့ offsets ရှိတယ်။ `a` ကဖတ်တာကြောင့် `b` ရဲ့ position မရွေ့ဘူး။
-
-```mermaid
-flowchart LR
-    A["FILE *a"] --> B["FD 3"] --> C["Open description A<br/>offset 20"]
-    D["FILE *b"] --> E["FD 4"] --> F["Open description B<br/>offset 0"]
-    C --> G[(Same file)]
-    F --> G
-```
 
 ဒါပေမဲ့—
 
@@ -306,17 +268,6 @@ Expected result က `a: apple`, `a: banana`, `b: apple` ဖြစ်တယ်။
 ### Directory entries: name က file မဟုတ်ဘူး
 
 Unix-like conceptual model မှာ directory က **filename → inode number** mapping တွေသိမ်းထားတဲ့ special file တစ်ခုလို စဉ်းစားနိုင်တယ်။
-
-```mermaid
-flowchart LR
-    subgraph DIR["Directory: /home/me/"]
-        A["notes.txt"]
-        B["report.txt"]
-    end
-
-    A --> C["inode 8124"]
-    B --> D["inode 9001"]
-```
 
 Filename က directory ထဲမှာရှိတယ်။ File identity နဲ့ metadata က inode မှာရှိတယ်။ Content က data blocks/extents တွေမှာရှိတယ်။
 
@@ -524,12 +475,6 @@ Operation တစ်ခု atomic ဖြစ်ပေမဲ့ durable မဖြ�
 
 File ကို `fsync()` လုပ်တာက file content နဲ့ဆိုင်တဲ့ metadata ကို sync လုပ်ဖို့တောင်းတယ်။ ဒါပေမဲ့ filename တစ်ခုအသစ်ပေါ်လာတာ၊ ဖျက်တာ၊ rename လုပ်တာတွေက **directory metadata** changes ဖြစ်တယ်။ ဒီ namespace change ကို durable ဖြစ်စေဖို့ parent directory FD ကိုဖွင့်ပြီး `fsync()` လုပ်ဖို့လိုနိုင်တယ်။
 
-```mermaid
-flowchart LR
-    A["fsync(file)"] --> B["Bytes and content durability request"]
-    C["fsync(parent directory)"] --> D["Name → file mapping durability request"]
-```
-
 ### Durable atomic replacement pattern
 
 Same directory ထဲမှာ temporary file သုံးတဲ့ common pattern က—
@@ -574,13 +519,6 @@ close(dirfd);
 Source နဲ့ destination directories မတူရင် directory နှစ်ခုလုံးရဲ့ namespace ပြောင်းတာဖြစ်လို့ crash durability အတွက် နှစ်ခုလုံးကို sync လုပ်ရနိုင်တယ်။ Exact requirement က OS/filesystem contract ကိုစစ်ရမယ်။
 
 ### Crash timeline
-
-```mermaid
-flowchart LR
-    A["Write temporary file<br/>may still be partial"] --> B["fsync temporary file<br/>content becomes durable"]
-    B --> C["rename<br/>live namespace switches atomically"]
-    C --> D["fsync directory<br/>replacement becomes durable"]
-```
 
 | Crash point | Possible observation after restart |
 |---|---|
