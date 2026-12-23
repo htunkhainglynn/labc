@@ -1,0 +1,7 @@
+flowchart LR
+    W["1 · PREPARE DURABLE DATA<br/><b>write temporary SSTable</b><br/>fprintf may buffer bytes<br/>fflush: C buffer → kernel<br/>fsync file: dirty pages → storage<br/>fclose: release stream and FD"]
+    R["2 · PUBLISH NAME<br/><b>rename temp → final</b><br/>atomic namespace switch<br/>same file inode, new mapping<br/>name is visible but may not be durable"]
+    C["3 · COMMIT RECOVERY STATE<br/><b>fsync parent directory</b><br/>persist final name → inode mapping<br/><b>then clear WAL</b><br/>earlier crash: replay remains possible"]
+
+    W -->|file content durable| R
+    R -->|directory mapping dirty| C

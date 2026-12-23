@@ -1,0 +1,9 @@
+flowchart LR
+    A["USER SPACE<br/><b>FILE *a · Stream A</b><br/>own stdio buffer"] -->|fileno a| FD3["FD TABLE<br/><b>FD 3</b><br/>per-process index"]
+    B["USER SPACE<br/><b>FILE *b · Stream B</b><br/>own stdio buffer"] -->|fileno b| FD4["FD TABLE<br/><b>FD 4</b><br/>per-process index"]
+
+    FD3 --> OA["OPEN DESCRIPTION A<br/>offset 0 → 3 after read<br/>mode: read-only"]
+    FD4 --> OB["OPEN DESCRIPTION B<br/>independent offset 0<br/>mode: read-only"]
+
+    OA --> FILE[("FILESYSTEM OBJECT<br/><b>inode #103</b><br/>shared identity and cached data")]
+    OB --> FILE

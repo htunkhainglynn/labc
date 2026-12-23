@@ -1,4 +1,0 @@
-flowchart LR
-    A["C program<br/>stdio buffer"] -->|write system call| B["File descriptor<br/>open file description"]
-    B --> C["Filesystem<br/>page cache"]
-    C -->|writeback| D["Persistent<br/>storage"]

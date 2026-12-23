@@ -1,6 +1,0 @@
-flowchart LR
-    A["a.txt"] --> C["Same inode"]
-    B["hardlink.txt"] --> C
-    C --> D["Shared content"]
-
-    E["copy.txt"] --> F["Different inode"] --> G["Independent content"]

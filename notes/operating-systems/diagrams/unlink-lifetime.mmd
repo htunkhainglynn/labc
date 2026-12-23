@@ -1,3 +1,0 @@
-flowchart LR
-    A["Before unlink<br/>name + open FD<br/>link count = 1"] -->|unlink| B["After unlink<br/>no name + open FD<br/>link count = 0"]
-    B -->|close final FD| C["No references<br/>storage reclaimed"]

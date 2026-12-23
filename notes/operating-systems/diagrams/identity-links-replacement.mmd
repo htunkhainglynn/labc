@@ -1,0 +1,19 @@
+flowchart LR
+    subgraph BEFORE["BEFORE: two hard-link names"]
+        direction TB
+        A1["apple.dat<br/>directory entry"] --> I103[("inode #103<br/>link count = 2<br/>content: apple 100")]
+        C1["copy.dat<br/>directory entry"] --> I103
+    end
+
+    subgraph INPLACE["IN-PLACE WRITE through copy.dat"]
+        direction TB
+        W["write apple 999"] --> SAME[("inode #103 unchanged<br/>both names read apple 999")]
+    end
+
+    subgraph REPLACE["ATOMIC REPLACEMENT with temp.dat"]
+        direction TB
+        T["temp.dat"] --> I104[("inode #104<br/>content: apple 999")]
+        R["rename temp.dat → copy.dat"] --> RESULT["copy.dat → inode #104<br/>apple.dat → inode #103<br/>old link count: 2 → 1"]
+    end
+
+    BEFORE --> INPLACE --> REPLACE

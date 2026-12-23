@@ -1,0 +1,7 @@
+flowchart LR
+    ROOT["1 · ROOT DIRECTORY /<br/><b>inode #2 · directory</b><br/>directory data lookup:<br/>data → inode #100"]
+    DATA["2 · DIRECTORY /data<br/><b>inode #100 · mode 0755</b><br/>block #500 mappings:<br/>. → 100 · .. → 2<br/>sstable_003.dat → 103"]
+    FILE["3 · REGULAR FILE<br/><b>inode #103 · mode 0644</b><br/>UID 501 · size 21 B · links 1<br/>block #501 bytes:<br/>apple 100 · banana 200"]
+
+    ROOT -->|lookup path segment data| DATA
+    DATA -->|lookup path segment sstable_003.dat| FILE

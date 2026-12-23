@@ -1,558 +1,285 @@
-# OS Filesystem Internals
+# Filesystem Internals
 
-ဒီ note ရဲ့ ရည်ရွယ်ချက်က file တစ်ခုကို `fprintf()` နဲ့ရေးလိုက်တဲ့အချိန်ကနေ persistent storage ပေါ် တကယ်ရောက်သွားတဲ့အထိ ဘာတွေဖြတ်သန်းရသလဲဆိုတာ mental model တစ်ခုတည်းနဲ့ ချိတ်ဆက်နားလည်ဖို့ ဖြစ်တယ်။
+> Personal study notes — File I/O, file identity and durability
 
-> **Conceptual model vs actual implementation**
->
-> ဒီ note ထဲက diagrams တွေက Unix-like OS တစ်ခုကို ရိုးရှင်းအောင်ဖော်ပြထားတဲ့ conceptual models ဖြစ်တယ်။ Linux, macOS, BSD, Windows နဲ့ filesystem တစ်ခုချင်းစီမှာ data structures, caching policy နဲ့ durability guarantees တွေ ကွာနိုင်တယ်။ `inode` ဆိုတဲ့စကားလုံးက Unix terminology ဖြစ်ပြီး filesystem အားလုံးမှာ အတိအကျ ဒီ structure ရှိမယ်လို့ မယူဆရဘူး။
+## 1. Filename, inode, data blocks
 
-## Big picture: byte တစ်ခုရဲ့ ခရီးစဉ်
+File name ဆိုတာ file ရဲ့ identity မဟုတ်ဘူး။ Directory က name နဲ့ inode number ကို ချိတ်ထားပေးတာ။ Inode က metadata နဲ့ file content ရှိရာကို ညွှန်းပေးတယ်။
 
-![Data path from a C program through buffering and the kernel to persistent storage](diagrams/io-layers-compact.svg)
+![Path lookup resolves directory mappings to inode metadata and file data blocks](diagrams/path-lookup-detailed.svg)
 
-အရေးကြီးဆုံးအချက်က **function တစ်ခု success ပြန်တာနဲ့ data က persistent storage ပေါ်ရောက်ပြီးသားလို့ အမြဲမဆိုနိုင်ဘူး** ဆိုတာပဲ။ Layer တစ်ခုချင်းစီမှာ success ရဲ့အဓိပ္ပာယ် မတူနိုင်တယ်။
+### 1.1 Directory ကိုယ်တိုင်လည်း inode ရှိတယ်
 
----
+`data/` က directory ဖြစ်ပေမဲ့ filesystem object တစ်ခုပါပဲ။ Regular file နဲ့ directory နှစ်ခုလုံးကို တူညီတဲ့ filesystem inode namespace ထဲမှာ ခွဲခြားသတ်မှတ်ထားတယ်။
 
-## 1. Memory and storage layers
+**Parent directory — `/` (inode #2)**
 
-### User space vs kernel space
+| Name | Inode number | Type |
+| :--- | ---: | :--- |
+| `data` | **100** | Directory |
 
-Application code နဲ့ C standard library အများစုက **user space** မှာ run တယ်။ User-space process က hardware သို့မဟုတ် filesystem metadata ကို တိုက်ရိုက်ပြင်ခွင့်မရှိဘူး။ File ကိုရေးဖို့ `write()` လို **system call** ကနေ kernel ကိုတောင်းရတယ်။
+**Inode table — same filesystem**
 
-Kernel space က—
+| Metadata | Inode #100 | Inode #103 |
+| :--- | :--- | :--- |
+| Type | **Directory** | **Regular file** |
+| Owner (UID) | `501` | `501` |
+| Permissions | `0755` | `0644` |
+| Size | Filesystem-dependent | `21 bytes` |
+| Link count | `2` (illustrative) | `1` |
+| Data block reference | **#500** | **#501** |
 
-- process permissions စစ်တယ်
-- file descriptor ကို kernel object နဲ့ချိတ်တယ်
-- page cache နဲ့ filesystem metadata ကို စီမံတယ်
-- storage driver ဆီ I/O request ပို့တယ်
+**Block #500 — directory contents (`data/`)**
 
-ဒီ boundary ရှိတာက process တစ်ခုမှားယွင်းတာကြောင့် OS တစ်ခုလုံးနဲ့ အခြား process တွေရဲ့ data မပျက်စီးစေဖို့ protection ပေးတာဖြစ်တယ်။
+| Entry name | Inode number |
+| :--- | ---: |
+| `.` | 100 |
+| `..` | 2 |
+| `sstable_003.dat` | **103** |
 
-### C standard I/O buffer
+**Block #501 — regular file contents**
 
-`FILE *` နဲ့သုံးတဲ့ `fprintf()`, `fwrite()`, `fscanf()` တွေက C standard I/O functions ဖြစ်တယ်။ `fprintf()` ခေါ်တိုင်း system call တစ်ခါလုပ်ရင် user/kernel transition cost များမယ်။ ဒါကြောင့် C library က bytes အသေးလေးတွေကို user-space buffer ထဲစုထားပြီး အစုလိုက်ရေးတယ်။
-
-Buffering ရဲ့အကျိုးကျေးဇူးတွေက—
-
-- system call အရေအတွက်လျော့တယ်
-- sequential I/O ပိုကောင်းတယ်
-- storage device က block-sized work လုပ်ရတာ လွယ်တယ်
-
-ဒါပေမဲ့ crash ဖြစ်ချိန်မှာ buffer မပို့ရသေးတဲ့ data ပျောက်နိုင်တယ်။ Performance နဲ့ durability ကြား trade-off ရှိတာပါ။
-
-### OS page cache
-
-`write()` success ဖြစ်သွားရင်တောင် kernel က disk ကိုချက်ချင်းရေးချင်မှရေးမယ်။ Data ကို RAM ထဲက **page cache** မှာထားပြီး application ကိုမြန်မြန်ပြန်ခွင့်ပေးနိုင်တယ်။
-
-Page cache ရှိရတဲ့အကြောင်းရင်းတွေက—
-
-- repeated reads ကို storage မထိဘဲ RAM ကနေဖြေဖို့
-- small writes တွေကိုစုဖို့
-- I/O ordering နဲ့ scheduling ကို kernel က optimize လုပ်ဖို့
-- process များစွာက file data ကို shared cache အဖြစ်သုံးဖို့
-
-### Dirty pages and writeback
-
-Page cache ထဲက memory page တစ်ခုက storage ပေါ်က version နဲ့မတူတော့ရင် **dirty page** လို့ခေါ်တယ်။ Kernel က background writeback နဲ့ dirty pages တွေကို နောက်မှ storage ပေါ်ရေးတယ်။
-
-Writeback timing က OS policy, memory pressure, filesystem, mount options နဲ့ explicit synchronization calls တွေပေါ် မူတည်တယ်။
-
-### Persistent storage
-
-Persistent storage ဆိုတာ power ပျက်သွားပြီးနောက် data ကိုဆက်ထိန်းထားနိုင်တဲ့ SSD, HDD သို့မဟုတ် အခြား non-volatile media ကို ဆိုလိုတယ်။ ဒါပေမဲ့ storage device မှာလည်း controller cache ရှိနိုင်လို့ kernel က device ကို request ပို့ပြီးတာနဲ့ physical media ပေါ်တကယ်ရောက်ပြီလို့ အမြဲမယူဆရဘူး။
-
-### `fflush()` vs `fsync()`
-
-```c
-#include <stdio.h>
-#include <unistd.h>
-
-FILE *file = fopen("notes.txt", "w");
-fprintf(file, "important data\n");
-
-fflush(file);          /* C buffer → kernel */
-fsync(fileno(file));   /* kernel cache → storage durability request */
-
-fclose(file);
+```text
+apple 100
+banana 200
 ```
 
-`fileno()` နဲ့ `fsync()` က POSIX interfaces ဖြစ်ပြီး ISO C standard ထဲမပါဘူး။
+### 1.2 Path lookup — `/data/sstable_003.dat`
 
-| Operation | အဓိကတာဝန် | မအာမခံသေးတာ |
-|---|---|---|
-| `fflush(file)` | `FILE` ရဲ့ user-space output buffer ကို kernel ဆီပို့ | power failure အပြီး data ကျန်မယ်ဆိုတာ |
-| `fsync(fd)` | file data နဲ့လိုအပ်တဲ့ metadata ကို durable storage ဆီ flush လုပ်ဖို့တောင်း | directory entry ကို filesystem/platform အားလုံးမှာ durable ဖြစ်စေမယ်ဆိုတာ |
-| `fclose(file)` | stream buffer flush လုပ်ပြီး stream/resource ကိုပိတ် | crash durability အတွက် `fsync()` နဲ့တူမယ်ဆိုတာ |
+| Step | Lookup | Result |
+| ---: | :--- | :--- |
+| 1 | Root directory ထဲမှာ `data` ရှာ | Inode #100 |
+| 2 | Inode #100 ရဲ့ directory data ဖတ် | Block #500 |
+| 3 | `sstable_003.dat` ရှာ | Inode #103 |
+| 4 | Inode #103 ရဲ့ file data ဖတ် | Block #501 → `apple 100`, `banana 200` |
 
-`fflush()` က C library boundary ကိုကျော်စေတယ်။ `fsync()` က kernel/storage boundary ကို durability အတွက်ကျော်စေဖို့ တောင်းတယ်။ Boundary နှစ်ခုမတူဘူး။
+Directory နဲ့ regular file ရဲ့ အဓိကကွာခြားချက်က data ကို ဘယ်လို interpret လုပ်လဲဆိုတာပဲ။ Directory data မှာ name-to-inode mappings ရှိပြီး regular file data မှာ application ရေးထားတဲ့ bytes ရှိတယ်။
 
-### Power failure မှာ ဘာဖြစ်နိုင်သလဲ
+Record နှစ်ခုစလုံး newline နဲ့ဆုံးရင် 21 bytes ဖြစ်တယ်။ UID 501 နဲ့ block #501 တူနေတာက တိုက်ဆိုင်တာပဲ။ Inode table, block numbers, `.` / `..` entries နဲ့ directory link count တို့က traditional Unix filesystem ကို အခြေခံထားတဲ့ conceptual example ဖြစ်တယ်။ Actual on-disk layout က filesystem ပေါ်မူတည်တယ်။
 
-Process crash တစ်ခုတည်းဖြစ်ရင် kernel နဲ့ page cache အသက်ရှင်နေသေးလို့ dirty data ကိုနောက်မှရေးနိုင်တယ်။ Power failure သို့မဟုတ် kernel crash ဖြစ်ရင် volatile RAM ထဲက data ပျောက်နိုင်တယ်။ ဒီနှစ်မျိုးကို မရောရဘူး။
+**Why?** 10 GB file တစ်ခု rename လုပ်တဲ့အခါ 10 GB ပြန်ရေးစရာမလိုဘူး။ Name mapping ကို ပြောင်းလိုက်ရုံနဲ့ file identity နဲ့ content ကို ဆက်သုံးနိုင်တယ်။
 
-### Terminal experiment: buffering ကိုမြင်ကြည့်ခြင်း
-
-```c
-/* buffer_demo.c */
-#include <stdio.h>
-#include <unistd.h>
-
-int main(void) {
-    FILE *file = fopen("buffered.txt", "w");
-    fprintf(file, "not flushed yet\n");
-    sleep(10);
-    fflush(file);
-    sleep(10);
-    fclose(file);
-}
-```
-
-Terminal နှစ်ခုနဲ့စမ်းမယ်—
+## 2. Hard link vs copy
 
 ```sh
-cc buffer_demo.c -o buffer_demo
-./buffer_demo
+printf 'apple 100\n' > apple.dat
+ln apple.dat copy.dat
+ls -li apple.dat copy.dat
 ```
 
-အခြား terminal မှာ—
+| Name | Inode | Content | Link count |
+| :--- | ---: | :--- | ---: |
+| apple.dat | 103 | apple 100 | 2 |
+| copy.dat | 103 | apple 100 | 2 |
 
 ```sh
-watch -n 1 'ls -l buffered.txt; cat buffered.txt'
+printf 'apple 999\n' > copy.dat
 ```
 
-macOS မှာ `watch` မရှိရင် `while true; do ls -l buffered.txt; cat buffered.txt; sleep 1; done` သုံးနိုင်တယ်။ ဒီ experiment က stdio buffering ကိုပြတာဖြစ်ပြီး persistent durability ကိုသက်သေပြတာ မဟုတ်ဘူး။
+| Name | Inode | Content |
+| :--- | ---: | :--- |
+| apple.dat | 103 | apple 999 |
+| copy.dat | 103 | apple 999 |
 
----
+Hard link က file အသစ်မဟုတ်ဘူး။ Name နှစ်ခုက file တစ်ခုတည်းကို ညွှန်းထားတာ။ `cp` နဲ့ copy လုပ်ရင်တော့ သီးခြား file identity ရတယ်။
 
-## 2. File descriptors
+## 3. Overwrite vs atomic replacement
 
-### `FILE *`, file descriptor, open file description
-
-ဒီသုံးခုဟာ layer မတူတဲ့ objects တွေဖြစ်တယ်။
-
-![Relationship between a FILE stream, file descriptor table, and open file description](diagrams/file-descriptor-layers.svg)
-
-- **`FILE *` / stream** — C library abstraction; buffering နဲ့ parsing state ပါတယ်။
-- **file descriptor (FD)** — process တစ်ခုရဲ့ descriptor table ထဲက small integer index ဖြစ်တယ်။
-- **open file description** — kernel object; current file offset နဲ့ open status flags ကိုသိမ်းတယ်။
-
-FD `3` က globally unique file identity မဟုတ်ဘူး။ Process တစ်ခုချင်းစီမှာ ကိုယ်ပိုင် FD table ရှိလို့ process A ရဲ့ FD 3 နဲ့ process B ရဲ့ FD 3 က မတူတဲ့ resources ကိုညွှန်းနိုင်တယ်။
-
-### File offset
-
-Open file description က current read/write position ကိုသိမ်းတယ်။ Read လုပ်ပြီးတိုင်း offset ရွေ့တယ်။ Offset share မshare က file ကိုဘယ်လိုဖွင့်ထားသလဲဆိုတာပေါ်မူတည်တယ်။
-
-### Independent `fopen()` calls vs shared `FILE *`
-
-```c
-FILE *a = fopen("records.txt", "r");
-FILE *b = fopen("records.txt", "r");
-```
-
-`a` နဲ့ `b` က independent streams ဖြစ်ပြီး ပုံမှန်အားဖြင့် independent open file descriptions နဲ့ offsets ရှိတယ်။ `a` ကဖတ်တာကြောင့် `b` ရဲ့ position မရွေ့ဘူး။
-
-ဒါပေမဲ့—
-
-```c
-FILE *a = fopen("records.txt", "r");
-FILE *b = a;
-```
-
-ဒီမှာ pointer value ကိုပဲ copy လုပ်တာ။ `FILE` object အသစ်မဖြစ်ဘူး။ `a` နဲ့ `b` က stream တစ်ခုတည်း၊ buffer တစ်ခုတည်းနဲ့ offset တစ်ခုတည်းကိုသုံးတယ်။ `fclose(a)` ခေါ်ပြီးနောက် `b` ကိုသုံးတာ undefined behavior ဖြစ်တယ်။
-
-`dup()` နဲ့ duplicated FD တွေက FD numbers မတူပေမဲ့ open file description တစ်ခုတည်းကို share လို့ offset ကို share တယ်။ `open()` နှစ်ခါခေါ်တာနဲ့ မတူဘူး။
-
-### Resource lifetime and descriptor leaks
-
-Local variable lifetime က kernel resource lifetime နဲ့မတူဘူး။
-
-```c
-void leak(void) {
-    FILE *file = fopen("records.txt", "r");
-    if (file == NULL) return;
-
-    /* forgot fclose(file) */
-}
-```
-
-Function ပြီးရင် local pointer ပျောက်သွားပေမဲ့ stream/FD ကိုမပိတ်ထားရင် process က resource ကိုဆက်ကိုင်ထားတယ်။ Repeated leak ဖြစ်ရင် per-process FD limit ပြည့်ပြီး `fopen()`/`open()` fail နိုင်တယ်။
+အရင် example ကို `apple 100` အခြေအနေကနေ ပြန်စဉ်းစားမယ်။
 
 ```sh
-ulimit -n
-lsof -p <PID>
+printf 'apple 999\n' > temp.dat
+mv temp.dat copy.dat
 ```
 
-Process exit ဖြစ်ရင် OS က descriptors တွေကိုပြန်ပိတ်ပေးတယ်။ ဒါပေမဲ့ long-running server တစ်ခုအတွက် “နောက်ဆုံး process exit မှာရှင်းမယ်” ဆိုတာ လုံလောက်တဲ့ resource management မဟုတ်ဘူး။
+| Directory entry | Inode before | Inode after | Content after |
+| :--- | ---: | ---: | :--- |
+| apple.dat | 103 | 103 | apple 100 |
+| copy.dat | 103 | 104 | apple 999 |
+| temp.dat | 104 | — | — |
 
-### `fopen()` vs `open()`
+Inode 103 ရဲ့ link count က 2 ကနေ 1 ဖြစ်သွားတယ်။ Inode 104 က 1 ပဲကျန်တယ်။ Same filesystem ပေါ်မှာ rename လုပ်တဲ့ example ဖြစ်တယ်။
 
-| C stdio | POSIX system interface |
-|---|---|
-| `fopen(path, "r")` | `open(path, O_RDONLY)` |
-| returns `FILE *` | returns `int fd` |
-| buffered I/O | raw descriptor I/O |
-| `fprintf`, `fscanf`, `fread` | `write`, `read` |
-| portable ISO C | Unix/POSIX-specific |
+Java နဲ့တွေးရင် `b.value = 999` နဲ့ `b = new Box(999)` မတူသလိုပဲ။ ပထမတစ်ခုက object ကိုပြောင်းတာ၊ ဒုတိယတစ်ခုက reference ကိုပြောင်းတာ။
+
+![Hard-link identity, in-place modification, and atomic replacement compared](diagrams/identity-links-replacement.svg)
+
+## 4. FILE pointer, FD and open file description
 
 ```c
-#include <fcntl.h>
-#include <unistd.h>
+FILE *a = fopen("apple.dat", "r");
+FILE *b = fopen("apple.dat", "r");
+```
 
-int fd = open("records.txt", O_RDONLY);
-char buffer[64];
-ssize_t count = read(fd, buffer, sizeof(buffer));
+![Two C streams use separate file descriptors and open descriptions while sharing one inode](diagrams/file-descriptor-stack.svg)
+
+**Application / C library (user space)**
+
+| Variable | Stream | Associated FD |
+| :--- | :--- | ---: |
+| a | Stream A | 3 |
+| b | Stream B | 4 |
+
+**Process FD table (kernel)**
+
+| FD (key) | Open file description (value) |
+| ---: | :--- |
+| 0 | Standard input |
+| 1 | Standard output |
+| 2 | Standard error |
+| 3 | Open description A |
+| 4 | Open description B |
+
+**Open file descriptions**
+
+| Field | A | B |
+| :--- | ---: | ---: |
+| Offset (initial) | 0 | 0 |
+| Access mode | read-only | read-only |
+| File identity | 103 | 103 |
+
+File descriptor ဆိုတာ file content မဟုတ်ဘူး။ Process ရဲ့ FD table ထဲက index တစ်ခု။ Open file description က offset နဲ့ access status တို့ကို ထိန်းထားတယ်။ File တစ်ခုကို သီးခြား open နှစ်ခါလုပ်ရင် offset သီးခြားရှိနိုင်တယ်။ File data cache ကိုတော့ share လုပ်နိုင်တယ်။
+
+```c
+int fd = open("apple.dat", O_RDONLY);
+char buf[3];
+ssize_t n = read(fd, buf, sizeof buf);
 close(fd);
 ```
 
-`fopen()` က နောက်ဆုံးမှာ OS file operations ကိုသုံးပေမဲ့ buffering နဲ့ formatted I/O လို conveniences ထပ်ပေးတယ်။
+Read အောင်မြင်ပြီး 3 bytes ရရင် `app` ကိုရမယ်၊ kernel offset က 0 ကနေ 3 ဖြစ်မယ်။ File content မပျောက်ဘူး။ `fread()` သုံးရင် stdio read-ahead ကြောင့် stream position နဲ့ kernel offset မတူနိုင်တာ သတိထား။
 
-### `fclose()` vs `close()`
-
-- `fclose(FILE *)` က C stream buffer ကို flush လုပ်ပြီး underlying descriptor ကိုပိတ်တယ်။
-- `close(int fd)` က descriptor ကိုပိတ်တယ်; `FILE *` buffer အကြောင်းမသိဘူး။
-
-`FILE *` ကပိုင်တဲ့ FD ကို `close(fileno(file))` နဲ့တိုက်ရိုက်ပိတ်ပြီး `FILE *` ကိုဆက်သုံးတာ stream state ကိုဖျက်နိုင်တယ်။ Owner abstraction နဲ့ပဲ resource ကိုပိတ်တာအကောင်းဆုံးဖြစ်တယ်။
-
-### Terminal experiment: offsets နှစ်ခု
+### Pointer aliasing
 
 ```c
-/* offsets.c */
-#include <stdio.h>
-
-int main(void) {
-    FILE *a = fopen("records.txt", "r");
-    FILE *b = fopen("records.txt", "r");
-    char word[32];
-
-    fscanf(a, "%31s", word); printf("a: %s\n", word);
-    fscanf(a, "%31s", word); printf("a: %s\n", word);
-    fscanf(b, "%31s", word); printf("b: %s\n", word);
-
-    fclose(a);
-    fclose(b);
-}
+FILE *a = fopen("apple.dat", "r");
+FILE *b = a;
 ```
 
-```sh
-printf 'apple banana cherry\n' > records.txt
-cc offsets.c -o offsets && ./offsets
-```
+| Variable | Stream | FD |
+| :--- | :--- | ---: |
+| a | A | 3 |
+| b | A | 3 |
 
-Expected result က `a: apple`, `a: banana`, `b: apple` ဖြစ်တယ်။
+`a = NULL` လုပ်တာက stream ကို မပိတ်ဘူး။ b နဲ့ ဆက်သုံးနိုင်တယ်။ `fclose(a)` လုပ်ရင်တော့ stream တစ်ခုတည်းကို ပိတ်လိုက်တာဖြစ်လို့ b လည်း invalid ဖြစ်မယ်။ Pointer နှစ်ခုစလုံးကို close မလုပ်ဘဲ ပျောက်သွားစေရင် resource leak ဖြစ်နိုင်တယ်။
 
----
+## 5. Rename, unlink and open files
 
-## 3. Filesystem internals
+Process တစ်ခုက `app.log` ကို open ထားတယ်ဆိုပါစို့။
 
-### Directory entries: name က file မဟုတ်ဘူး
+| State | Directory name | Inode | Link count | Open reference |
+| :--- | :--- | ---: | ---: | ---: |
+| Before rename | app.log | 103 | 1 | 1 |
+| After rename | app.log.old | 103 | 1 | 1 |
+| After unlink | none | 103 | 0 | 1 |
+| After last close | none | reclaimable | 0 | 0 |
 
-Unix-like conceptual model မှာ directory က **filename → inode number** mapping တွေသိမ်းထားတဲ့ special file တစ်ခုလို စဉ်းစားနိုင်တယ်။
+![Rename and unlink change names and link counts while an open file reference keeps data alive](diagrams/open-file-lifetime.svg)
 
-Filename က directory ထဲမှာရှိတယ်။ File identity နဲ့ metadata က inode မှာရှိတယ်။ Content က data blocks/extents တွေမှာရှိတယ်။
+Filename ဖျက်လိုက်တာနဲ့ content ချက်ချင်း မပျောက်ဘူး။ Open reference ရှိနေသေးရင် process က ဆက်ဖတ်နိုင်တယ်။ 10 GB log ကို `rm` လုပ်ပြီး disk space မလွတ်သေးတာလည်း ဒီသဘောပဲ။ Log rotation မှာ process က old inode ကို ဆက်ရေးနေနိုင်လို့ new log file ကို reopen လုပ်ဖို့ လိုနိုင်တယ်။
 
-### Inode number and file identity
-
-Filesystem တစ်ခုအတွင်း inode number က file object ကိုညွှန်းတဲ့ identifier တစ်ခုဖြစ်တယ်။ Hard-link names နှစ်ခုက inode တစ်ခုတည်းကိုညွှန်းနိုင်တယ်။
-
-![Two hard-link names mapping to the same inode and data blocks](diagrams/hard-links.svg)
-
-Inode number တစ်ခုတည်းကို machine အားလုံးအတွက် global ID လို့မယူဆရဘူး။ Filesystem/device context နဲ့တွဲကြည့်ရတယ်။ File ဖျက်ပြီးနောက် inode number ကို နောက် file တစ်ခုအတွက် reuse လုပ်နိုင်တယ်။
-
-### Inode metadata
-
-Typical inode-like metadata မှာ—
-
-- file type
-- permissions နဲ့ owner/group
-- size
-- timestamps
-- link count
-- data blocks/extents ကိုရှာဖို့ pointers/mappings
-
-တို့ပါနိုင်တယ်။ Filename ကို inode ထဲမှာအဓိက identity အဖြစ်မသိမ်းတာများတယ်; name က directory entry ရဲ့တာဝန်ဖြစ်တယ်။
-
-### Data blocks
-
-File content ကို storage blocks/extents တွေထဲသိမ်းတယ်။ File ကြီးတစ်ခုက blocks များစွာသုံးနိုင်ပြီး physical locations က ဆက်တိုက်ဖြစ်ချင်မှဖြစ်မယ်။ Filesystem က logical file offsets ကို storage locations နဲ့ map လုပ်ပေးတယ်။
-
-![Separation of a filename, inode identity and metadata, and content blocks](diagrams/file-identity.svg)
-
-### Naming, identity, content ကိုဘာကြောင့်ခွဲထားသလဲ
-
-ခွဲထားခြင်းကြောင့်—
-
-- file တစ်ခုကို names များစွာနဲ့ hard-link လုပ်နိုင်တယ်
-- content မရွှေ့ဘဲ rename လုပ်နိုင်တယ်
-- open process က pathname ပျောက်သွားပြီးနောက် object ကိုဆက်သုံးနိုင်တယ်
-- permissions/metadata နဲ့ content allocation ကို သီးခြားစီစီမံနိုင်တယ်
-
-Namespace operation တစ်ခုအတွက် file bytes အကုန် copy လုပ်စရာမလိုတော့ဘူး။
-
-### Terminal experiment: inode ကိုကြည့်ခြင်း
-
-```sh
-printf 'hello\n' > original.txt
-ln original.txt alias.txt
-ls -li original.txt alias.txt
-stat original.txt
-```
-
-`ls -li` မှာ inode number တူပြီး link count 2 ဖြစ်နေတာကို မြင်ရမယ်။ macOS နဲ့ Linux ရဲ့ `stat` output format ကွာနိုင်တယ်။
-
-### Implementation caveat
-
-ext4, XFS, APFS, NTFS စတဲ့ filesystems တွေက internals တကယ်မတူကြဘူး။ Copy-on-write trees, MFT records, extents, snapshots, checksums စတာတွေရှိနိုင်တယ်။ ဒါပေမဲ့ **namespace → identity/metadata → content** ဆိုတဲ့ ခွဲစဉ်းစားပုံက operations တွေကိုနားလည်ဖို့ အသုံးဝင်တဲ့ mental model ဖြစ်တယ်။
-
----
-
-## 4. Filesystem operations
-
-### Hard links vs independent copies
-
-```sh
-printf 'version 1\n' > a.txt
-ln a.txt hardlink.txt
-cp a.txt copy.txt
-ls -li a.txt hardlink.txt copy.txt
-```
-
-![Hard links share an inode and content while a copy is independent](diagrams/link-vs-copy.svg)
-
-`a.txt` ကို in-place ပြင်ရင် `hardlink.txt` မှာပါမြင်ရတယ်။ `copy.txt` က independent file ဖြစ်လို့မပြောင်းဘူး။ Hard links က ပုံမှန်အားဖြင့် filesystem boundaries ကိုမကျော်နိုင်ဘူး။ Directory hard links ကိုလည်း cycle problems ကြောင့် ပုံမှန် user operations မှာကန့်သတ်ထားတယ်။
-
-### Modifying content vs replacing a reference
-
-ဒီ operations နှစ်မျိုးက အဓိပ္ပာယ်မတူဘူး—
-
-1. **Modify content in place** — directory entry က inode အဟောင်းကိုပဲညွှန်းနေပြီး blocks/content ပြောင်းတယ်။
-2. **Replace reference** — file အသစ်တည်ဆောက်ပြီး directory entry ကို inode အသစ်ဆီပြောင်းတယ်။
-
-Text editor တချို့က original file ကို in-place မရေးဘဲ temporary file ရေး၊ ပြီးမှ rename နဲ့ replace လုပ်တယ်။ ဒါကြောင့် hard links, permissions, extended attributes စတာတွေရဲ့ behavior က editor ပေါ်မူတည်ပြီး ကွာနိုင်တယ်။
-
-### `rename()` and atomic replacement
-
-Filesystem တစ်ခုတည်းအတွင်း `rename("temp", "target")` က pathname change ကို atomic အဖြစ်ပေးတတ်တယ်။ Observer တစ်ယောက်က old target သို့မဟုတ် new target ကိုမြင်မယ်; half-renamed name ကိုမမြင်သင့်ဘူး။ Existing `target` ကို replace လုပ်နိုင်တဲ့ semantics က platform ပေါ်မူတည်ပြီး details ကွာနိုင်တယ်။
-
-![Atomic rename replaces the target reference while an open descriptor may retain the old inode](diagrams/atomic-rename.svg)
-
-**Atomic** ဆိုတာ crash ပြီးနောက် durable ဖြစ်ပြီလို့ မဆိုလိုဘူး။ Live namespace observation နဲ့ persistence guarantee မတူဘူး။
-
-### Renaming across directories
-
-Same filesystem ထဲက directories နှစ်ခုကြား rename ကို filesystem က atomic namespace operation အဖြစ်ပေးနိုင်တယ်။ Crash durability အတွက် source parent နဲ့ destination parent နှစ်ခုလုံးရဲ့ metadata changes ကို sync လုပ်ဖို့လိုနိုင်တယ်။
-
-Filesystem မတူတဲ့ mount points ကြား `rename()` က ပုံမှန်အားဖြင့် `EXDEV` နဲ့ fail တယ်။ Cross-filesystem “move” command တစ်ခုက copy + delete လုပ်ပေးနိုင်ပြီး atomic rename မဟုတ်တော့ဘူး။
-
-### `unlink()` and reference counting
-
-`unlink("notes.txt")` က file bytes ကိုချက်ချင်းဖျက်တယ်လို့မယူဆသင့်ဘူး။ အဓိကက directory entry/name ကိုဖယ်တာဖြစ်တယ်။ Inode ကိုညွှန်းနေတဲ့ hard-link count နဲ့ open references မရှိတော့မှ storage ကိုပြန်လွှတ်နိုင်တယ်။
-
-![Unlink removes the name while an open descriptor keeps the inode alive until close](diagrams/unlink-lifetime-compact.svg)
-
-### Reading after rename or deletion
-
-Process က file ကိုဖွင့်ပြီးသားဆိုရင် FD/open file description က file object ကိုညွှန်းနေတယ်။ Pathname ကို rename သို့ unlink လုပ်လည်း existing FD ကနေဆက်ဖတ်နိုင်တယ်။ Pathname အသစ်နဲ့ `open()` ထပ်ခေါ်တာကတော့ namespace ရဲ့လက်ရှိ state ပေါ်မူတည်တယ်။
+## 6. C buffer vs OS page cache vs disk
 
 ```c
-#include <stdio.h>
-
-int main(void) {
-    FILE *file = fopen("temporary.txt", "r");
-    remove("temporary.txt");
-
-    char line[128];
-    fgets(line, sizeof(line), file);
-    printf("still readable: %s", line);
-
-    fclose(file);
-}
+FILE *file = fopen("wal.log", "a");
+fprintf(file, "apple 100\n");
+fflush(file);
+fsync(fileno(file));
+fclose(file);
 ```
 
-ဒီ behavior က Unix-like systems အတွက် common ဖြစ်တယ်။ Windows မှာ sharing modes နဲ့ open handles ကြောင့် deletion/rename rules ကွာနိုင်တယ်။
+**Example record:** `apple 100\n` (10 bytes)
 
-### Open deleted file က disk space ကိုဘာကြောင့်ကိုင်ထားနိုင်သလဲ
+| Operation | C stdio buffer | Kernel page cache | Persistent storage |
+| :--- | :--- | :--- | :--- |
+| Before write | empty | old data | old data |
+| fprintf | new record may be buffered | old data possible | old data possible |
+| fflush succeeds | pending output drained | new record, possibly dirty | old data possible |
+| fsync succeeds | empty | new record | new record synchronized* |
+| fclose succeeds | stream released | cache may remain | synchronized record* |
 
-Directory entry ပျောက်ပေမဲ့ process ရဲ့ open FD က inode/content ကို reference လုပ်ထားသေးတယ်။ Link count 0 ဖြစ်ပေမဲ့ open reference ရှိနေသရွေ့ blocks ကို reclaim မလုပ်နိုင်သေးဘူး။
+*Illustrative buffered write; actual writeback timing varies. Durability depends on OS, filesystem and hardware guarantees. On macOS, stronger hardware flush requirements may involve `F_FULLFSYNC`.*
 
-```sh
-lsof +L1
-```
+**Why buffering?** Byte တစ်ခုစီရေးတိုင်း storage I/O မလုပ်ရအောင် စုရေးနိုင်တယ်။ Trade-off က မသိမ်းရသေးတဲ့ data ပျောက်နိုင်တာ။
 
-Unix-like systems မှာ deleted ဖြစ်ပြီး open နေသေးတဲ့ files ကိုရှာဖို့ ဒီ command ကအသုံးဝင်တယ်။ Large log တစ်ခုကိုဖျက်ပြီး disk space မပြန်လာရင် process ကဆက်ဖွင့်ထားသလားစစ်ရမယ်။
+`fflush()` က C library ရဲ့ pending output ကို OS ဆီပို့တယ်။ `fsync()` က FD နဲ့ဆက်စပ်တဲ့ file data နဲ့ လိုအပ်တဲ့ metadata ကို persistent storage ဆီ synchronize လုပ်တယ်။ `fclose()` က stream ကို flush/close လုပ်ပေမဲ့ fsync အစားမထိုးနိုင်ဘူး။
 
-### Log rotation ဘယ်လိုအလုပ်လုပ်သလဲ
+Stream က buffer empty ဖြစ်သွားလို့ ပျောက်မသွားဘူး။ fclose မလုပ်မချင်း ဆက်သုံးနိုင်တယ်။
 
-Common pattern တစ်ခုက—
+## 7. Why fsync the directory?
 
-1. `app.log` ကို `app.log.1` အဖြစ် rename လုပ်တယ်။
-2. Application ကို log file အသစ်ပြန်ဖွင့်ဖို့ signal/config reload ပေးတယ်။
-3. Application က old FD ကိုပိတ်ပြီး `app.log` အသစ်ကိုဖွင့်တယ်။
-4. Old rotated log ကို compress/delete လုပ်တယ်။
+File content နဲ့ filename mapping က သီးခြား persist လုပ်ရနိုင်တဲ့ filesystem state တွေဖြစ်တယ်။ Section 1 ရဲ့ example အတိုင်း file inode #103 နဲ့ directory inode #100 ကို ခွဲစဉ်းစားပါ။ File fsync က #103 ရဲ့ file state ကို synchronize လုပ်ပြီး directory fsync က #100 ရဲ့ directory changes ကို synchronize လုပ်တာဖြစ်တယ်။
 
-Application က reopen မလုပ်သေးရင် `app.log.1` ကို rename ထားပေမဲ့ old open file description ဆီဆက်ရေးနေနိုင်တယ်။ Filename ကိုရေးတာမဟုတ်ဘဲ open file object ကိုရေးနေတာဖြစ်လို့ပါ။
+**Before rename** (temporary file already synchronized)
 
-`copytruncate` လို strategy က content ကို copy လုပ်ပြီး original ကို truncate လုပ်တယ်။ Reopen support မလိုပေမဲ့ copy နဲ့ truncate ကြား writes ပျောက်နိုင်တဲ့ race ရှိတယ်။
+| Directory mapping | In-memory state | Persistent state |
+| :--- | :--- | :--- |
+| sstable_003.tmp | inode 103 | inode 103 |
+| sstable_003.dat | absent | absent |
 
----
+**After rename, before directory fsync** (one possible state)
 
-## 5. Filesystem durability
+| Directory mapping | In-memory state | Persistent state |
+| :--- | :--- | :--- |
+| sstable_003.tmp | absent | inode 103 |
+| sstable_003.dat | inode 103 | absent |
 
-### Atomicity vs durability
+**After successful directory fsync** (on a supporting filesystem)
 
-- **Atomicity** — operation ကို observers က all-or-nothing state အဖြစ်မြင်ရမလား။
-- **Durability** — success ပြန်ပြီးနောက် crash/power loss ဖြစ်လည်း result ကျန်မလား။
+| Directory mapping | In-memory state | Persistent state |
+| :--- | :--- | :--- |
+| sstable_003.tmp | absent | absent |
+| sstable_003.dat | inode 103 | inode 103 |
 
-Operation တစ်ခု atomic ဖြစ်ပေမဲ့ durable မဖြစ်နိုင်သေးတယ်။ `rename()` က live system မှာ atomic ဖြစ်နိုင်ပေမဲ့ directory metadata မsync ရသေးရင် crash ပြီးနောက် namespace update ပျောက်နိုင်တယ်။
-
-### File `fsync()` vs directory `fsync()`
-
-File ကို `fsync()` လုပ်တာက file content နဲ့ဆိုင်တဲ့ metadata ကို sync လုပ်ဖို့တောင်းတယ်။ ဒါပေမဲ့ filename တစ်ခုအသစ်ပေါ်လာတာ၊ ဖျက်တာ၊ rename လုပ်တာတွေက **directory metadata** changes ဖြစ်တယ်။ ဒီ namespace change ကို durable ဖြစ်စေဖို့ parent directory FD ကိုဖွင့်ပြီး `fsync()` လုပ်ဖို့လိုနိုင်တယ်။
-
-### Durable atomic replacement pattern
-
-Same directory ထဲမှာ temporary file သုံးတဲ့ common pattern က—
-
-![Sequence for durable atomic file replacement](diagrams/durable-replacement-compact.svg)
-
-Same directory ကိုသုံးတာက cross-filesystem failure ရှောင်ပြီး rename atomicity ရဖို့ဖြစ်တယ်။ Error တစ်ခုချင်းစီကို စစ်ရမယ်; “happy path” sequence တစ်ခုတည်းနဲ့ durability မပြီးဘူး။
+Rename က inode ကိုပြောင်းတာမဟုတ်ဘူး။ Directory mapping ကို atomically ပြောင်းတာ။ Power failure ဖြစ်ရင် directory change မ persist ရသေးတဲ့ အခြေအနေမှာ final filename ပြန်မတွေ့နိုင်တာ ဖြစ်နိုင်တယ်။
 
 ```c
-/* POSIX-oriented sketch: error handling abbreviated for study. */
+#include <stdbool.h>
 #include <fcntl.h>
-#include <stdio.h>
 #include <unistd.h>
 
-FILE *tmp = fopen("state.tmp", "w");
-fprintf(tmp, "new state\n");
-fflush(tmp);
-fsync(fileno(tmp));
-fclose(tmp);
-
-rename("state.tmp", "state");
-
-int dirfd = open(".", O_RDONLY);
-fsync(dirfd);
-close(dirfd);
+static bool sync_directory(const char *path) {
+    int fd = open(path, O_RDONLY | O_DIRECTORY);
+    if (fd == -1) return false;
+    int sync_result = fsync(fd);
+    int close_result = close(fd);
+    return sync_result == 0 && close_result == 0;
+}
 ```
 
-ဒါက conceptual sketch ဖြစ်ပြီး production code မှာ return values, cleanup, permissions, ownership, temporary-name collisions နဲ့ platform-specific directory opening flags တွေကို စီမံရမယ်။
+`open()` က stdio stream မဖန်တီးလို့ `fflush()` မလိုဘူး။ Directory fsync က directory အောက်က files အကုန် recursively sync လုပ်တာ မဟုတ်ဘူး။ Same-filesystem cross-directory rename အတွက် source နဲ့ destination directory နှစ်ခုလုံး synchronize လုပ်တာက conservative approach ဖြစ်တယ်။ Directory fsync support က platform ပေါ်မူတည်တယ်။
 
-### Rename က parent directory sync ဘာကြောင့်လိုသလဲ
+## 8. Apply the knowledge: SSTable flush
 
-`rename()` က content bytes ကိုမပြောင်းဘဲ directory entry mapping ကိုပြောင်းတာဖြစ်တယ်။ File data durable ဖြစ်နေတောင် `target → new inode` ဆိုတဲ့ mapping က dirty directory metadata အနေနဲ့ RAM ထဲပဲရှိနေရင် power failure နောက်ပိုင်း old name, old target သို့မဟုတ် filesystem-recovered state တစ်ခုကိုမြင်နိုင်တယ်။
+| Step | Operation | Why |
+| ---: | :--- | :--- |
+| 1 | Write temporary SSTable | Partial file ကို final name နဲ့ မပြသေးဖို့ |
+| 2 | fflush + fsync + fclose | File content synchronize လုပ်ဖို့ |
+| 3 | rename temporary to final | Complete file ကို atomically publish လုပ်ဖို့ |
+| 4 | fsync parent directory | Final name ကို durable ဖြစ်စေဖို့ |
+| 5 | Clear WAL | Recovery log မလိုတော့မှ ရှင်းဖို့ |
 
-Source နဲ့ destination directories မတူရင် directory နှစ်ခုလုံးရဲ့ namespace ပြောင်းတာဖြစ်လို့ crash durability အတွက် နှစ်ခုလုံးကို sync လုပ်ရနိုင်တယ်။ Exact requirement က OS/filesystem contract ကိုစစ်ရမယ်။
+![Crash-safe SSTable publication orders file synchronization, rename, directory synchronization, and WAL clearing](diagrams/durable-flush-order.svg)
 
-### Crash timeline
+Rename ပြီး WAL မရှင်းခင် crash ဖြစ်ရင် PUT records ကို replay လုပ်နိုင်တယ်။ ဒီ example က idempotent PUT, single writer နဲ့ correct recovery ordering ကို ယူဆထားတာ။ Production crash safety အပြည့်အစုံကို အာမမခံဘူး။
 
-| Crash point | Possible observation after restart |
-|---|---|
-| temp write မပြီးခင် | old target remains; partial temp may exist |
-| temp `fsync` မတိုင်ခင် | temp content may be missing/partial |
-| temp `fsync` ပြီး၊ rename မတိုင်ခင် | old target remains; complete temp may remain |
-| rename ပြီး၊ directory `fsync` မတိုင်ခင် | live rename happened, but crash persistence may be uncertain |
-| directory `fsync` ပြီး | expected replacement should satisfy the platform's durability contract |
+**Persist DATA → Publish NAME → Persist NAME → Clear WAL**
 
-### Practical example: log and immutable data files
+## 9. Five-minute active recall
 
-Database-style software တစ်ခုက log record ရေးပြီး data file အသစ်တည်ဆောက်တဲ့အခါ ordering ကအရေးကြီးတယ်။ ဥပမာ—
+| Question | Answer (ဖြေပြီးမှကြည့်) |
+| :--- | :--- |
+| Directory ကိုယ်တိုင် inode ရှိလား။ | ရှိတယ်။ Directory inode က name-to-inode mappings ပါတဲ့ directory data ကို ညွှန်းတယ်။ |
+| 10 GB file rename လုပ်ရင် content ပြန်ရေးရလား။ | မလိုဘူး။ Same filesystem မှာ directory mapping ပြောင်းတာ။ |
+| Hard link တစ်ခုကနေ overwrite လုပ်ရင် တခြား name က ဘာမြင်မလဲ။ | Same inode ရဲ့ updated content။ |
+| Hard link ကို temp file နဲ့ replace လုပ်ရင်ရော။ | Replaced name က new inode ကိုညွှန်းမယ်။ |
+| Open file ကို unlink လုပ်ရင် ဖတ်လို့ရသေးလား။ | ရတယ်၊ open reference ရှိနေသရွေ့။ |
+| fflush နဲ့ fsync ဘာကွာလဲ။ | C buffer → kernel; kernel file state → storage synchronization။ |
+| File fsync ပြီး rename လုပ်ရင် ဘာကျန်သေးလဲ။ | Parent directory synchronization။ |
+| a နဲ့ b က same FILE pointer ဆို fclose(a) ပြီး b သုံးလို့ရလား။ | မရဘူး။ Stream ပိတ်ပြီးသား။ |
 
-1. log ကို durable လုပ်
-2. data file ကို complete ရေးပြီး durable လုပ်
-3. atomic rename နဲ့ publish လုပ်
-4. parent directory ကို sync လုပ်
-5. obsolete log ကိုရှင်း
+Review: Day 1, 3, 7, 14 မှာ အဖြေမကြည့်ဘဲ ပြန်ဖြေပါ။
 
-ဒီမှာ LSM-tree က example တစ်ခုပဲဖြစ်တယ်။ တူညီတဲ့ reasoning ကို text editor safe-save, package manager, configuration replacement နဲ့ checkpoint files တွေမှာလည်းသုံးတယ်။
-
-### Platform-dependent guarantees
-
-Durability code ရေးတဲ့အခါ အောက်ကအချက်တွေကို documentation နဲ့စစ်ရမယ်—
-
-- OS ရဲ့ `fsync()` contract
-- filesystem type နဲ့ mount options
-- journaling သို့မဟုတ် copy-on-write behavior
-- storage device write cache နဲ့ flush support
-- directory `fsync()` support
-- network filesystem semantics
-- virtualization/cloud storage layer
-
-POSIX `rename()` atomicity statement တစ်ခုတည်းနဲ့ power-loss durability အားလုံးကို မကောက်ချက်ချရဘူး။ macOS မှာ stronger device flush အတွက် `F_FULLFSYNC`, Windows မှာ `FlushFileBuffers()` လို platform-specific interfaces ရှိတယ်။ အသုံးပြုမယ့် platform ရဲ့ official contract ကိုအခြေခံရမယ်။
-
----
-
-## One coherent mental model
-
-File operation တစ်ခုကို debug သို့ design လုပ်တိုင်း ဒီမေးခွန်းငါးခုမေးပါ—
-
-1. **Bytes ဘယ် layer မှာရှိသေးလဲ?** C buffer, page cache, device cache, persistent media?
-2. **ဘယ် object ကိုကိုင်ထားတာလဲ?** `FILE *`, FD, open file description, inode-like object?
-3. **Name နဲ့ identity တူသလား?** Directory entry ပြောင်းတာလား၊ file content ပြောင်းတာလား?
-4. **လိုချင်တာ atomicity လား durability လား?** နှစ်ခုလုံးဆိုရင် ဘယ် ordering လိုသလဲ?
-5. **Crash ဖြစ်နိုင်တဲ့ boundary ဘယ်မှာလဲ?** Error တစ်ခုဖြစ်ရင် old state ကိုထိန်းထားနိုင်လား?
-
-![Coherent mental model from API call to storage durability](diagrams/filesystem-mental-model-compact.svg)
-
----
-
-## Active recall
-
-### Questions
-
-1. `fprintf()` success ဖြစ်တာနဲ့ power failure အပြီး data ကျန်မယ်လို့ ဘာကြောင့်မပြောနိုင်သလဲ?
-2. `fflush()` နဲ့ `fsync()` က ဘယ် boundaries နှစ်ခုကိုဖြတ်သလဲ?
-3. Process crash နဲ့ power failure ဘာကွာသလဲ?
-4. FD number `3` က file identity လား?
-5. `fopen()` နှစ်ခါခေါ်ထားတဲ့ streams နှစ်ခုက offset share လုပ်သလား?
-6. `FILE *b = a` လုပ်ရင် file object copy ဖြစ်သလား?
-7. Function return ဖြစ်ပြီး local `FILE *` ပျောက်တာနဲ့ FD ဘာကြောင့်ပိတ်မသွားသလဲ?
-8. Directory entry, inode နဲ့ data blocks ရဲ့တာဝန်တွေကဘာတွေလဲ?
-9. Hard link နဲ့ `cp` လုပ်ထားတဲ့ copy ဘာကွာသလဲ?
-10. Open file ကို `unlink()` လုပ်ပြီးနောက် process ကဘာကြောင့်ဆက်ဖတ်နိုင်သလဲ?
-11. Deleted large log file က disk space ကိုဘာကြောင့်ဆက်သုံးနေနိုင်သလဲ?
-12. `rename()` atomic ဖြစ်တာနဲ့ durable ဖြစ်တာ ဘာကွာသလဲ?
-13. File ကို `fsync()` လုပ်ပြီးရင် parent directory ကိုဘာကြောင့် sync လုပ်ရနိုင်သလဲ?
-14. Cross-filesystem rename ကဘာကြောင့် simple atomic rename မဖြစ်နိုင်သလဲ?
-15. Safe replacement မှာ temp file ကို target နဲ့ same directory ထဲထားတာ ဘာအကျိုးရှိသလဲ?
-
-### Answers
-
-1. Data က C buffer, kernel page cache သို့မဟုတ် volatile device cache ထဲမှာပဲရှိနိုင်လို့ဖြစ်တယ်။
-2. `fflush()` က C stdio buffer → kernel; `fsync()` က kernel dirty state → durable storage request boundary ကိုဖြတ်တယ်။
-3. Process crash မှာ kernel/page cache အသက်ရှင်နိုင်တယ်။ Power failure မှာ volatile RAM နဲ့ caches ပျောက်နိုင်တယ်။
-4. မဟုတ်ဘူး။ FD က per-process descriptor table index ပဲဖြစ်တယ်။
-5. Independent `fopen()` calls က ပုံမှန်အားဖြင့် independent open file descriptions နဲ့ offsets ရှိတယ်။
-6. မဖြစ်ဘူး။ Pointer ကိုပဲ copy လုပ်တာဖြစ်ပြီး stream တစ်ခုတည်းကို share လုပ်တယ်။
-7. Pointer variable lifetime နဲ့ kernel resource lifetime မတူလို့ဖြစ်တယ်။ `fclose()`/`close()` သို့မဟုတ် process exit လိုတယ်။
-8. Directory entry က name mapping, inode-like object က identity/metadata, data blocks က content ကိုကိုင်တယ်။
-9. Hard link က inode/content တစ်ခုတည်းကို share တယ်။ `cp` က independent inode/content အသစ်ဖန်တီးတယ်။
-10. Open FD က file object ကို reference ဆက်ကိုင်ထားလို့ဖြစ်တယ်။ `unlink()` က pathname reference ကိုဖယ်တာဖြစ်တယ်။
-11. Link count 0 ဖြစ်ပေမဲ့ open reference ရှိနေသရွေ့ blocks ကို reclaim မလုပ်နိုင်သေးလို့ဖြစ်တယ်။
-12. Atomicity က observers မြင်တဲ့ all-or-nothing transition; durability က crash ပြီးနောက် result ကျန်ခြင်းဖြစ်တယ်။
-13. Filename → file mapping က directory metadata ဖြစ်ပြီး file `fsync()` တစ်ခုတည်းနဲ့ namespace change durable ဖြစ်မယ်လို့ မအာမခံနိုင်လို့ဖြစ်တယ်။
-14. Filesystems နှစ်ခုက namespace နဲ့ metadata managers မတူလို့ single metadata transaction တစ်ခုအဖြစ် rename မလုပ်နိုင်တာများတယ်။
-15. Same-filesystem atomic rename ရစေပြီး cross-device `EXDEV` failure ကိုရှောင်နိုင်တယ်။
-
----
-
-## Quick review card
-
-```text
-fprintf  → C buffer
-fflush   → kernel
-write    → page cache may become dirty
-fsync    → request file durability
-rename   → atomic namespace switch, not automatically crash-durable
-fsync(dir) → request durability of name mapping
-
-FILE * → C stream
-FD     → per-process integer handle
-Open file description → offset + flags + file reference
-Directory entry → name → inode-like identity
-Inode-like object → metadata → data blocks
-
-unlink removes a name.
-close releases an open reference.
-Storage is reclaimed only when the relevant references are gone.
-```
+**Name ≠ Identity ≠ Content**  
+**Modify object ≠ Replace reference**  
+**Atomicity ≠ Durability**
