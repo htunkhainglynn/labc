@@ -8,7 +8,7 @@
 
 ## Big picture: byte တစ်ခုရဲ့ ခရီးစဉ်
 
-![Data path from a C program through buffering and the kernel to persistent storage](diagrams/io-layers.svg)
+![Data path from a C program through buffering and the kernel to persistent storage](diagrams/io-layers-compact.svg)
 
 အရေးကြီးဆုံးအချက်က **function တစ်ခု success ပြန်တာနဲ့ data က persistent storage ပေါ်ရောက်ပြီးသားလို့ အမြဲမဆိုနိုင်ဘူး** ဆိုတာပဲ။ Layer တစ်ခုချင်းစီမှာ success ရဲ့အဓိပ္ပာယ် မတူနိုင်တယ်။
 
@@ -348,7 +348,7 @@ Filesystem မတူတဲ့ mount points ကြား `rename()` က ပုံ
 
 `unlink("notes.txt")` က file bytes ကိုချက်ချင်းဖျက်တယ်လို့မယူဆသင့်ဘူး။ အဓိကက directory entry/name ကိုဖယ်တာဖြစ်တယ်။ Inode ကိုညွှန်းနေတဲ့ hard-link count နဲ့ open references မရှိတော့မှ storage ကိုပြန်လွှတ်နိုင်တယ်။
 
-![Unlink removes the name while an open descriptor keeps the inode alive until close](diagrams/unlink-lifetime.svg)
+![Unlink removes the name while an open descriptor keeps the inode alive until close](diagrams/unlink-lifetime-compact.svg)
 
 ### Reading after rename or deletion
 
@@ -413,7 +413,7 @@ File ကို `fsync()` လုပ်တာက file content နဲ့ဆို�
 
 Same directory ထဲမှာ temporary file သုံးတဲ့ common pattern က—
 
-![Sequence for durable atomic file replacement](diagrams/durable-replacement.svg)
+![Sequence for durable atomic file replacement](diagrams/durable-replacement-compact.svg)
 
 Same directory ကိုသုံးတာက cross-filesystem failure ရှောင်ပြီး rename atomicity ရဖို့ဖြစ်တယ်။ Error တစ်ခုချင်းစီကို စစ်ရမယ်; “happy path” sequence တစ်ခုတည်းနဲ့ durability မပြီးဘူး။
 
@@ -492,7 +492,7 @@ File operation တစ်ခုကို debug သို့ design လုပ်�
 4. **လိုချင်တာ atomicity လား durability လား?** နှစ်ခုလုံးဆိုရင် ဘယ် ordering လိုသလဲ?
 5. **Crash ဖြစ်နိုင်တဲ့ boundary ဘယ်မှာလဲ?** Error တစ်ခုဖြစ်ရင် old state ကိုထိန်းထားနိုင်လား?
 
-![Coherent mental model from API call to storage durability](diagrams/filesystem-mental-model.svg)
+![Coherent mental model from API call to storage durability](diagrams/filesystem-mental-model-compact.svg)
 
 ---
 
